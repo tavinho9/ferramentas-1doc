@@ -921,6 +921,8 @@ def parse_detalhe(html: str, agora: datetime) -> dict:
     numero = txt(soup.select_one(".emission_infos_item_atual .nd_num")) or None
     tipo_doc = txt(soup.select_one(".emission_infos_item_atual .nd"))
     pai = soup.select_one(".emission_infos_item_from small")
+    pai_a = soup.select_one(".emission_infos_item_from a[href]")
+    pai_hash = ((parse_qs(urlparse(pai_a["href"]).query).get("hash") or [""])[0] if pai_a else "").upper()
     tit = soup.select_one("h4.tit_assunto")
     tipo_el = tit.select_one("span[title]") if tit else None
     sit = soup.select("small.situacao_geral")
@@ -1009,7 +1011,7 @@ def parse_detalhe(html: str, agora: datetime) -> dict:
                           "fonte": entrada_fonte})
 
     return {
-        "numero": numero, "hash": hash_, "tipo_doc": tipo_doc, "pai": txt(pai), "emissao": iso(emissao),
+        "numero": numero, "hash": hash_, "tipo_doc": tipo_doc, "pai": txt(pai), "pai_hash": pai_hash, "emissao": iso(emissao),
         "assunto": primeiro_texto(tit), "tipo": tipo,
         "situacao": txt(sit[1]) if len(sit) > 1 else txt(sit[0]) if sit else "",
         "prioridade": txt(prio_el), "quadro": quadro, "etapas_quadro": titulos,
