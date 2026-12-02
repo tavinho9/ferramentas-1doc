@@ -32,6 +32,11 @@ def _valores(caminho, aba=None):
     return [[c.value for c in linha] for linha in ws.iter_rows()]
 
 
+def _link(ws, rotulo, linha):
+    col = next(c.column_letter for c in ws[1] if c.value == rotulo)
+    return ws[f"{col}{linha}"].hyperlink
+
+
 def test_processos_do_dia(dados, cred, monkeypatch):
     from ferramentas1doc import processos_do_dia
     monkeypatch.setattr(processos_do_dia, "PAUSA_REQ", 0)
@@ -116,6 +121,10 @@ def test_busca_novo_processo(dados, cred, monkeypatch):
     assert linhas[1][linhas[0].index("Novos processos (vínculo)")] == "40.001/2026 (emissão)"
     link = load_workbook(res["arquivo"])["Novos processos"]["C2"].hyperlink.target
     assert "hash=9999AAAA0000BBBB1111" in link
+    ws = load_workbook(res["arquivo"])["Resultado"]
+    assert "hash=9999AAAA0000BBBB1111" in _link(ws, "Processos derivados", 2).target
+    assert "hash=9999AAAA0000BBBB1111" in _link(ws, "Novos processos (vínculo)", 2).target
+    assert _link(ws, "Processo de origem", 2) is None        # sem pai, sem link
     assert "emitiu novo processo a partir dele" in dict(res["params"])["Filtros"]
 
     fake1doc.instalar(monkeypatch, logado=False)
@@ -229,6 +238,7 @@ def test_busca_novo_processo_por_mencao(dados, cred, monkeypatch):
     assert resultado[f"{col}3"].value == "39.144/2026 (filho)"
     assert "hash=AB02AAAA0000000000BB" in resultado[f"{col}3"].hyperlink.target
     assert resultado[f"{col}2"].hyperlink is None                        # sem menção, sem link
+    assert "hash=AB02AAAA0000000000BB" in _link(resultado, "Novos processos (vínculo)", 3).target
     params = dict(res["params"])
     assert "(emissão normal ou menção)" in params["Filtros"]
     # 5 da família em Em aberto (já abertos pela busca) e 2 aberturas nos Arquivados; o pagamento fica de fora
@@ -420,3 +430,77 @@ def test_planilha_inexistente(dados, cred):
     from ferramentas1doc import faltantes
     with pytest.raises(SystemExit, match="não encontrado"):
         faltantes.executar(os.path.join(str(dados["dados"]), "nao_existe.xlsx"), None, cred)
+
+
+def _linha_de(ws, numero):
+    return next(c.row for c in ws["A"] if c.value == numero)
+
+
+def test_busca_link_do_processo_de_origem(dados, cred, monkeypatch):
+    from ferramentas1doc import busca, busca_argv
+    monkeypatch.setitem(fake1doc.PROCESSOS["AAAA1111BBBB2222CCCC"], "pai",
+                        ("28.133/2026", "EE83F4FF471135384C9D6F40"))
+    fake1doc.instalar(monkeypatch)
+    argv = busca_argv.montar_argv({"caixas": ["entrada"]}, pasta_saida=str(dados["saida"]))
+    res = busca.main(argv + ["--pausa", "0"], cred=cred)
+    ws = load_workbook(res["arquivo"])["Resultado"]
+    lin = _linha_de(ws, "31.632/2026")
+    assert "hash=EE83F4FF471135384C9D6F40" in _link(ws, "Processo de origem", lin).target
+    assert _link(ws, "Processo de origem", _linha_de(ws, "31.700/2026")) is None
+
+
+def test_busca_origem_cache_antigo_sem_hash(dados, cred, monkeypatch):
+    """Detalhe gravado antes do pai_hash: link pelo número só se o pai foi aberto na busca."""
+    from ferramentas1doc import busca, busca_argv
+    # 31.632 tem como pai o 31.700, que está na mesma caixa; 31.700 tem um pai fora da busca
+    monkeypatch.setitem(fake1doc.PROCESSOS["AAAA1111BBBB2222CCCC"], "pai", ("31.700/2026", "DDDD3333EEEE4444FFFF"))
+    monkeypatch.setitem(fake1doc.PROCESSOS["DDDD3333EEEE4444FFFF"], "pai", ("28.133/2026", "EE83F4FF471135384C9D6F40"))
+    # o 31.700 confirma: emitiu o 31.632 a partir dele
+    monkeypatch.setitem(fake1doc.PROCESSOS["DDDD3333EEEE4444FFFF"], "emissoes", [
+        ("Proc. Administrativo", "31.632/2026", "AAAA1111BBBB2222CCCC", datetime.now() - timedelta(days=2))])
+    fake1doc.instalar(monkeypatch)
+    argv = busca_argv.montar_argv({"caixas": ["entrada"]}, pasta_saida=str(dados["saida"]))
+    busca.main(argv + ["--pausa", "0"], cred=cred)
+    arq = os.path.join(str(dados["dados"]), "1doc_cache.json")
+    with open(arq, encoding="utf-8") as f:
+        cache = json.load(f)
+    for det in cache["det"].values():
+        det.pop("pai_hash", None)
+    with open(arq, "w", encoding="utf-8") as f:
+        json.dump(cache, f)
+    fake1doc.instalar(monkeypatch, logado=False)
+    saida = os.path.join(str(dados["saida"]), "cache_antigo.xlsx")
+    res = busca.main(["--offline", "--saida", saida])
+    assert res["falhas"] == []
+    ws = load_workbook(saida)["Resultado"]
+    assert "hash=DDDD3333EEEE4444FFFF" in _link(ws, "Processo de origem", _linha_de(ws, "31.632/2026")).target
+    assert _link(ws, "Processo de origem", _linha_de(ws, "31.700/2026")) is None
+
+
+def test_busca_cache_antigo_numero_sem_confirmacao_sem_link(dados, cred, monkeypatch):
+    """Sem hash, o número sozinho pode ser de outro documento (memorando e processo têm numeração
+    própria): só vale o processo com aquele número que confirma o vínculo do outro lado."""
+    from ferramentas1doc import busca, busca_argv
+    # 31.632 diz vir do 31.700 e ter emitido um "31.700" sem link; o processo 31.700 não confirma nada
+    monkeypatch.setitem(fake1doc.PROCESSOS["AAAA1111BBBB2222CCCC"], "pai", ("31.700/2026", "DDDD3333EEEE4444FFFF"))
+    monkeypatch.setitem(fake1doc.PROCESSOS["AAAA1111BBBB2222CCCC"], "emissoes", [
+        ("Memorando", "31.700/2026", "", datetime.now() - timedelta(days=2))])
+    fake1doc.instalar(monkeypatch)
+    argv = busca_argv.montar_argv({"caixas": ["entrada"]}, pasta_saida=str(dados["saida"]))
+    busca.main(argv + ["--pausa", "0"], cred=cred)
+    arq = os.path.join(str(dados["dados"]), "1doc_cache.json")
+    with open(arq, encoding="utf-8") as f:
+        cache = json.load(f)
+    for det in cache["det"].values():
+        det.pop("pai_hash", None)
+    with open(arq, "w", encoding="utf-8") as f:
+        json.dump(cache, f)
+    fake1doc.instalar(monkeypatch, logado=False)
+    saida = os.path.join(str(dados["saida"]), "sem_confirmacao.xlsx")
+    busca.main(["--offline", "--saida", saida])
+    ws = load_workbook(saida)["Resultado"]
+    lin = _linha_de(ws, "31.632/2026")
+    assert ws.cell(row=lin, column=next(c.column for c in ws[1] if c.value == "Processos derivados")).value \
+        == "31.700/2026"
+    assert _link(ws, "Processo de origem", lin) is None
+    assert _link(ws, "Processos derivados", lin) is None

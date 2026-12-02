@@ -921,6 +921,8 @@ def parse_detalhe(html: str, agora: datetime) -> dict:
     numero = txt(soup.select_one(".emission_infos_item_atual .nd_num")) or None
     tipo_doc = txt(soup.select_one(".emission_infos_item_atual .nd"))
     pai = soup.select_one(".emission_infos_item_from small")
+    pai_a = soup.select_one(".emission_infos_item_from a[href]")
+    pai_hash = ((parse_qs(urlparse(pai_a["href"]).query).get("hash") or [""])[0] if pai_a else "").upper()
     tit = soup.select_one("h4.tit_assunto")
     tipo_el = tit.select_one("span[title]") if tit else None
     sit = soup.select("small.situacao_geral")
@@ -1009,7 +1011,7 @@ def parse_detalhe(html: str, agora: datetime) -> dict:
                           "fonte": entrada_fonte})
 
     return {
-        "numero": numero, "hash": hash_, "tipo_doc": tipo_doc, "pai": txt(pai), "emissao": iso(emissao),
+        "numero": numero, "hash": hash_, "tipo_doc": tipo_doc, "pai": txt(pai), "pai_hash": pai_hash, "emissao": iso(emissao),
         "assunto": primeiro_texto(tit), "tipo": tipo,
         "situacao": txt(sit[1]) if len(sit) > 1 else txt(sit[0]) if sit else "",
         "prioridade": txt(prio_el), "quadro": quadro, "etapas_quadro": titulos,
@@ -1412,6 +1414,30 @@ def consolidar(item: dict | None, det: dict | None, agora: datetime, op, uni: Un
         det.get("citados") or [], det.get("pai", ""), [n["numero"] for n in novos],
         (lambda c: (uni.achar(c) or {}).get("numero")) if uni else None,
         lambda n, h: endereco_citado(n, h, uni, base, itd))
+    # Links das colunas Processo de origem, Processos derivados e Novos processos (vínculo):
+    # o do primeiro número da célula com endereço conhecido (o Excel aceita um link por célula)
+    # Sem hash, o número sozinho não basta: memorando e processo têm numeração própria. Vale o
+    # documento com aquele número só se ele confirma o vínculo do outro lado.
+    proprio = norm_numero(r["numero"] or "") or ""
+
+    def endereco(numero, hash_, confirma):
+        if hash_:
+            return endereco_citado(numero, hash_, uni, base, itd)
+        d = uni.por_numero.get(norm_numero(numero or "") or "") if uni is not None and proprio else None
+        return endereco_citado(numero, "", uni, base, itd) if d is not None and confirma(d) else ""
+
+    def emitiu_este(d):    # o pai candidato registra este como derivado
+        return proprio in (d.get("derivados") or [])
+
+    def veio_deste(d):     # o derivado candidato registra este como origem
+        return norm_numero(d.get("pai") or "") == proprio
+
+    hash_emissao = {e.get("numero"): e.get("hash", "") for e in det.get("emissoes") or []}
+    r["pai_url"] = endereco(det["pai"], det.get("pai_hash", ""), emitiu_este) if det.get("pai") else ""
+    r["derivados_url"] = next((u for u in (endereco(n, hash_emissao.get(n, ""), veio_deste)
+                                           for n in det.get("derivados") or []) if u), "")
+    r["novos_url"] = next((u for u in (n.get("url") or endereco(n["numero"], n.get("hash", ""), veio_deste)
+                                       for n in novos) if u), "")
     if det and not citados_atuais(det):
         r["_obs"].append("menções não lidas: detalhe gravado por versão anterior (rode com acesso ao 1Doc)")
     # Etapa reservada ao setor logado? (data-restrito_para_id_setor contém o id do setor da sessão)
@@ -1638,6 +1664,8 @@ COLUNAS = [
     ("Setores envolvidos (caixa)", "para", 34), ("Caixa", "caixa", 14),
 ]
 CAMPOS_SIM_NAO = ("cita_alvo", "etapa_meu_setor")
+# coluna → campo com o endereço no 1Doc (o do primeiro número da célula; ver consolidar)
+LINK_DA_COLUNA = {"pai": "pai_url", "derivados": "derivados_url", "novos_texto": "novos_url"}
 
 
 def _valor(r, campo):
@@ -1690,6 +1718,8 @@ def escrever_xlsx(caminho: str, regs: list[dict], params: list[tuple[str, str]],
                 c.hyperlink, c.font = r["url"], Font(color="0563C1", underline="single")
             if campo == "mencoes" and v and r.get("mencoes_url"):  # leva ao primeiro processo da lista
                 c.hyperlink, c.font = r["mencoes_url"], Font(color="0563C1", underline="single")
+            if campo in LINK_DA_COLUNA and v and r.get(LINK_DA_COLUNA[campo]):
+                c.hyperlink, c.font = r[LINK_DA_COLUNA[campo]], Font(color="0563C1", underline="single")
     ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{max(1, len(regs) + 1)}"
 
     wt = wb.create_sheet("Transições")

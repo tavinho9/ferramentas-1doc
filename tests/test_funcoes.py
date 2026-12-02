@@ -500,3 +500,20 @@ def test_terminal_reescreve_linha_com_retorno_de_carro():
                    "\r", "  Em aberto: página 3/3, 25 processos", "\n", "fim\r\n"]:
         t.alimentar(pedaco)
     assert t.linhas == ["Lendo caixas", "  Em aberto: página 3/3, 25 processos", "fim", ""]
+
+
+def test_parse_detalhe_guarda_hash_do_pai(monkeypatch):
+    import fake1doc
+    from ferramentas1doc import busca
+    h = "AAAA1111BBBB2222CCCC"
+    monkeypatch.setitem(fake1doc.PROCESSOS[h], "pai", ("28.133/2026", "ee83f4ff471135384c9d6f40"))
+    det = busca.parse_detalhe(fake1doc.detalhe(h), datetime.now())
+    assert det["pai"] == "28.133/2026"
+    assert det["pai_hash"] == "EE83F4FF471135384C9D6F40"
+
+
+def test_parse_detalhe_sem_pai_hash_vazio():
+    import fake1doc
+    from ferramentas1doc import busca
+    det = busca.parse_detalhe(fake1doc.detalhe("AAAA1111BBBB2222CCCC"), datetime.now())
+    assert det["pai"] == "" and det["pai_hash"] == ""
