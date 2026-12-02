@@ -1414,6 +1414,17 @@ def consolidar(item: dict | None, det: dict | None, agora: datetime, op, uni: Un
         det.get("citados") or [], det.get("pai", ""), [n["numero"] for n in novos],
         (lambda c: (uni.achar(c) or {}).get("numero")) if uni else None,
         lambda n, h: endereco_citado(n, h, uni, base, itd))
+    # Links das colunas Processo de origem, Processos derivados e Novos processos (vínculo):
+    # o do primeiro número da célula com endereço conhecido (o Excel aceita um link por célula)
+    def endereco(numero, hash_=""):
+        return endereco_citado(numero, hash_, uni, base, itd) if numero or hash_ else ""
+
+    hash_emissao = {e.get("numero"): e.get("hash", "") for e in det.get("emissoes") or []}
+    r["pai_url"] = endereco(det.get("pai", ""), det.get("pai_hash", "")) if det.get("pai") else ""
+    r["derivados_url"] = next((u for u in (endereco(n, hash_emissao.get(n, ""))
+                                           for n in det.get("derivados") or []) if u), "")
+    r["novos_url"] = next((u for u in (n.get("url") or endereco(n["numero"], n.get("hash", ""))
+                                       for n in novos) if u), "")
     if det and not citados_atuais(det):
         r["_obs"].append("menções não lidas: detalhe gravado por versão anterior (rode com acesso ao 1Doc)")
     # Etapa reservada ao setor logado? (data-restrito_para_id_setor contém o id do setor da sessão)
@@ -1640,6 +1651,8 @@ COLUNAS = [
     ("Setores envolvidos (caixa)", "para", 34), ("Caixa", "caixa", 14),
 ]
 CAMPOS_SIM_NAO = ("cita_alvo", "etapa_meu_setor")
+# coluna → campo com o endereço no 1Doc (o do primeiro número da célula; ver consolidar)
+LINK_DA_COLUNA = {"pai": "pai_url", "derivados": "derivados_url", "novos_texto": "novos_url"}
 
 
 def _valor(r, campo):
@@ -1692,6 +1705,8 @@ def escrever_xlsx(caminho: str, regs: list[dict], params: list[tuple[str, str]],
                 c.hyperlink, c.font = r["url"], Font(color="0563C1", underline="single")
             if campo == "mencoes" and v and r.get("mencoes_url"):  # leva ao primeiro processo da lista
                 c.hyperlink, c.font = r["mencoes_url"], Font(color="0563C1", underline="single")
+            if campo in LINK_DA_COLUNA and v and r.get(LINK_DA_COLUNA[campo]):
+                c.hyperlink, c.font = r[LINK_DA_COLUNA[campo]], Font(color="0563C1", underline="single")
     ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{max(1, len(regs) + 1)}"
 
     wt = wb.create_sheet("Transições")

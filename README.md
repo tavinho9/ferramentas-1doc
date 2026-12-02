@@ -159,6 +159,9 @@ rápida).
 - a aba *Novos processos*: cada novo processo encontrado, com o vínculo, a
   forma de citação, a data, quem emitiu, a etapa em que está e o link para
   abri-lo;
+- *Processo de origem*, *Processos derivados* e *Novos processos (vínculo)*:
+  clicar na célula abre o processo no 1Doc. Com vários números na célula, o
+  link é o do primeiro da lista; os demais estão na aba *Novos processos*;
 - a aba *Parâmetros*: os filtros usados e um resumo da consulta.
 
 ### Aba Faltantes na planilha
