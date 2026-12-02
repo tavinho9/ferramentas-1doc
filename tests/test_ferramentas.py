@@ -116,7 +116,7 @@ def test_busca_novo_processo(dados, cred, monkeypatch):
     assert _valores(res["arquivo"], "Novos processos") == [
         ["Nº Processo", "Objeto", "Novo processo", "Vínculo", "Citação", "Emitido em", "Autor", "Setor",
          "Etapa atual do processo", "Etapa do novo processo"],
-        ["31.632/2026", "Aquisição de medicamentos", "40.001/2026", "emissão", None, tres_dias, "Maria da Silva",
+        ["31.632/2026", "Aquisição de medicamentos para a rede municipal de saúde", "40.001/2026", "emissão", None, tres_dias, "Maria da Silva",
          "SS-DAF", "Pesquisa de Mercado", None]]
     assert linhas[1][linhas[0].index("Novos processos (vínculo)")] == "40.001/2026 (emissão)"
     link = load_workbook(res["arquivo"])["Novos processos"]["C2"].hyperlink.target
