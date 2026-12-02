@@ -517,3 +517,23 @@ def test_parse_detalhe_sem_pai_hash_vazio():
     from ferramentas1doc import busca
     det = busca.parse_detalhe(fake1doc.detalhe("AAAA1111BBBB2222CCCC"), datetime.now())
     assert det["pai"] == "" and det["pai_hash"] == ""
+
+
+def test_parse_detalhe_objeto_da_abertura_vem_do_campo_do_formulario(monkeypatch):
+    import fake1doc
+    from ferramentas1doc import busca
+    h = "AAAA1111BBBB2222CCCC"
+    det = busca.parse_detalhe(fake1doc.detalhe(h), datetime.now())
+    assert det["fase"] == "Abertura"
+    assert det["assunto"] == "Aquisição de medicamentos para a rede municipal de saúde"
+
+
+def test_parse_detalhe_objeto_fora_da_abertura_fica_no_titulo(monkeypatch):
+    import fake1doc
+    from ferramentas1doc import busca
+    h = "AAAA1111BBBB2222CCCC"
+    monkeypatch.setitem(fake1doc.PROCESSOS[h], "assunto", "Fase Preparatória de Procedimento Licitatório")
+    monkeypatch.setitem(fake1doc.PROCESSOS[h], "etapas", [("Elaboração de ETP", "Esta aqui 1 dia", True)])
+    det = busca.parse_detalhe(fake1doc.detalhe(h), datetime.now())
+    assert det["fase"] == "Elaboração"
+    assert det["assunto"] == "Aquisição de medicamentos"

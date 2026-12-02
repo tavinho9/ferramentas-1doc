@@ -70,8 +70,9 @@ import importlib.util
 PARSER = "lxml" if importlib.util.find_spec("lxml") else "html.parser"
 
 from . import caminhos, config, sessao as sessao_1doc
+from .processos_do_dia import ler_descricao_objeto
 
-VERSAO = "1.1"  # mudou o formato do detalhe: cache de versão anterior é descartado
+VERSAO = "1.2"  # mudou o formato do detalhe: cache de versão anterior é descartado
 BASE_PADRAO = "https://montesclaros.1doc.com.br/"
 TZ_BR = timezone(timedelta(hours=-3))  # Brasília, sem horário de verão desde 2019
 CAIXAS = {"entrada": "Em aberto", "saida": "Caixa de saída", "arquivo": "Arquivados", "favoritos": "Favoritos"}
@@ -972,6 +973,12 @@ def parse_detalhe(html: str, agora: datetime) -> dict:
     else:
         fase = "Elaboração"
 
+    # Objeto: na Abertura vale o campo "Descrição do objeto" do formulário (o título costuma ser
+    # um resumo), como nas exportações de Processos do dia e de Faltantes; sem ele, o título.
+    objeto = primeiro_texto(tit)
+    if fase == "Abertura":
+        objeto = " ".join(ler_descricao_objeto(html).split()) or objeto
+
     h_el = (soup.select_one("input#hash_emissao") or soup.select_one("input#movimenta_hash_pai")
             or soup.select_one("input#hash"))
     hash_ = (h_el.get("value") or "").strip() if h_el else ""
@@ -1012,7 +1019,7 @@ def parse_detalhe(html: str, agora: datetime) -> dict:
 
     return {
         "numero": numero, "hash": hash_, "tipo_doc": tipo_doc, "pai": txt(pai), "pai_hash": pai_hash, "emissao": iso(emissao),
-        "assunto": primeiro_texto(tit), "tipo": tipo,
+        "assunto": objeto, "tipo": tipo,
         "situacao": txt(sit[1]) if len(sit) > 1 else txt(sit[0]) if sit else "",
         "prioridade": txt(prio_el), "quadro": quadro, "etapas_quadro": titulos,
         "etapa": etapa, "fase": fase, "setor_etapa": setor_etapa, "setor_etapa_ids": ids_etapa,
