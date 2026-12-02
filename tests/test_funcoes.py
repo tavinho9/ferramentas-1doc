@@ -537,3 +537,22 @@ def test_parse_detalhe_objeto_fora_da_abertura_fica_no_titulo(monkeypatch):
     det = busca.parse_detalhe(fake1doc.detalhe(h), datetime.now())
     assert det["fase"] == "Elaboração"
     assert det["assunto"] == "Aquisição de medicamentos"
+
+
+def test_parse_detalhe_secretaria_por_extenso_do_setor_de_origem():
+    import fake1doc
+    from ferramentas1doc import busca
+    det = busca.parse_detalhe(fake1doc.detalhe("AAAA1111BBBB2222CCCC"), datetime.now())
+    assert det["secretaria"] == "Secretaria de Saúde"
+
+
+def test_secretaria_emissora_escolhe_o_badge_do_setor_de_origem_e_usa_sigla_sem_title():
+    from bs4 import BeautifulSoup
+    from ferramentas1doc import busca
+    html = ('<input id="id_setor_origem" value="40">'
+            '<span class="badge" data-id_setor="12" title="Secretaria de Saúde » SS-DAF">SS-DAF</span>'
+            '<span class="badge" data-id_setor="40" title="Secretaria de Educação » SE-DAF » X">SE-DAF</span>')
+    assert busca.secretaria_emissora(BeautifulSoup(html, "html.parser")) == "Secretaria de Educação"
+    sem_title = '<input id="id_setor_origem" value="40"><span class="badge" data-id_setor="40">SE-DAF</span>'
+    assert busca.secretaria_emissora(BeautifulSoup(sem_title, "html.parser")) == "Secretaria de Educação"
+    assert busca.secretaria_emissora(BeautifulSoup("<p>nada</p>", "html.parser")) == ""
