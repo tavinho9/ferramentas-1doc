@@ -70,9 +70,9 @@ import importlib.util
 PARSER = "lxml" if importlib.util.find_spec("lxml") else "html.parser"
 
 from . import caminhos, config, sessao as sessao_1doc
-from .processos_do_dia import ler_descricao_objeto
+from .processos_do_dia import ler_descricao_objeto, resolver_secretaria
 
-VERSAO = "1.2"  # mudou o formato do detalhe: cache de versão anterior é descartado
+VERSAO = "1.3"  # mudou o formato do detalhe: cache de versão anterior é descartado
 BASE_PADRAO = "https://montesclaros.1doc.com.br/"
 TZ_BR = timezone(timedelta(hours=-3))  # Brasília, sem horário de verão desde 2019
 CAIXAS = {"entrada": "Em aberto", "saida": "Caixa de saída", "arquivo": "Arquivados", "favoritos": "Favoritos"}
@@ -915,6 +915,28 @@ def sessao_caiu(html: str, soup) -> bool:
     return bool(RE_LOGIN.search(html[:20000]))
 
 
+def secretaria_emissora(soup) -> str:
+    """Nome por extenso da secretaria que emitiu o processo: o badge de setores envolvidos cujo
+    data-id_setor é o input#id_setor_origem; o title vem como 'Secretaria de Saúde » SS-DAF » …'
+    e fica o 1º nível (o mesmo critério da exportação de Faltantes). Sem title, a sigla do badge
+    é convertida pela tabela de siglas de Processos do dia."""
+    origem = soup.select_one("input#id_setor_origem")
+    alvo = (origem.get("value") or "").strip() if origem else ""
+    badges = soup.select("span[data-id_setor]")
+    escolhido = next((b for b in badges if alvo and b.get("data-id_setor") == alvo), None)
+    if escolhido is None:   # como em Faltantes: sem o badge de origem, o primeiro com title
+        escolhido = next((b for b in badges if b.get("title") or b.get("data-original-title")),
+                         badges[0] if badges else None)
+    if escolhido is None:
+        return ""
+    titulo = escolhido.get("title") or escolhido.get("data-original-title") or ""
+    nome = re.sub(r"\s+", " ", titulo.split("»")[0]).strip()
+    if nome:
+        return nome
+    sigla = txt(escolhido)
+    return resolver_secretaria(sigla) if sigla else ""
+
+
 def parse_detalhe(html: str, agora: datetime) -> dict:
     soup = BeautifulSoup(html, PARSER)
     if sessao_caiu(html, soup):
@@ -1019,7 +1041,7 @@ def parse_detalhe(html: str, agora: datetime) -> dict:
 
     return {
         "numero": numero, "hash": hash_, "tipo_doc": tipo_doc, "pai": txt(pai), "pai_hash": pai_hash, "emissao": iso(emissao),
-        "assunto": objeto, "tipo": tipo,
+        "assunto": objeto, "tipo": tipo, "secretaria": secretaria_emissora(soup),
         "situacao": txt(sit[1]) if len(sit) > 1 else txt(sit[0]) if sit else "",
         "prioridade": txt(prio_el), "quadro": quadro, "etapas_quadro": titulos,
         "etapa": etapa, "fase": fase, "setor_etapa": setor_etapa, "setor_etapa_ids": ids_etapa,
@@ -1386,6 +1408,7 @@ def consolidar(item: dict | None, det: dict | None, agora: datetime, op, uni: Un
         "prioridade": item.get("prioridade") if item.get("numero") else det.get("prioridade", ""),
         "assunto": det.get("assunto") or item.get("assunto", ""),
         "tipo": det.get("tipo") or item.get("tipo", ""),
+        "secretaria": det.get("secretaria", ""),
         "quadro": det.get("quadro", ""),
         "fase": det.get("fase", ""),
         "etapa": det.get("etapa", ""),
@@ -1657,7 +1680,8 @@ def ordenar(regs: list[dict], spec: str) -> list[dict]:
 # =============================================================================
 COLUNAS = [
     ("Nº Processo", "numero", 13), ("Emissão", "emissao", 16), ("Prioridade", "prioridade", 10),
-    ("Objeto", "assunto", 55), ("Assunto (1Doc)", "tipo", 30), ("Fase", "fase", 11),
+    ("Objeto", "assunto", 55), ("Assunto (1Doc)", "tipo", 30),
+    ("Secretaria", "secretaria", 34), ("Fase", "fase", 11),
     ("Etapa atual", "etapa", 28), ("Entrou na etapa em", "entrada", 17), ("Fonte da data", "entrada_fonte", 20),
     ("Dias na etapa", "dias_etapa", 9), ("Setor da etapa", "setor_etapa", 18),
     ("Etapa do meu setor", "etapa_meu_setor", 10),

@@ -89,6 +89,8 @@ def test_busca(dados, cred, monkeypatch):
     assert [r["numero"] for r in res["regs"]] == ["31.632/2026"]
     assert os.path.dirname(res["arquivo"]) == str(dados["saida"])
     assert [l[0] for l in _valores(res["arquivo"], "Resultado")] == ["Nº Processo", "31.632/2026"]
+    linhas = _valores(res["arquivo"], "Resultado")
+    assert linhas[1][linhas[0].index("Secretaria")] == "Secretaria de Saúde"
     assert any(f.endswith(".csv") for f in os.listdir(str(dados["saida"])))
     assert os.path.isfile(os.path.join(str(dados["dados"]), "1doc_cache.json"))     # cache na pasta de dados
 

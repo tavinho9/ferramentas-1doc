@@ -154,6 +154,8 @@ rápida).
 
 **O que sai na planilha.** Além das colunas do processo, a planilha traz:
 
+- *Secretaria*: o nome por extenso da secretaria que emitiu o processo
+  (a do setor de origem), como na aba Faltantes;
 - *Novo processo emitido em*: a data do novo processo mais recente (ou do
   mais recente dentro do período pedido);
 - a aba *Novos processos*: cada novo processo encontrado, com o vínculo, a
