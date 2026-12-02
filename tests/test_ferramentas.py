@@ -455,6 +455,9 @@ def test_busca_origem_cache_antigo_sem_hash(dados, cred, monkeypatch):
     # 31.632 tem como pai o 31.700, que está na mesma caixa; 31.700 tem um pai fora da busca
     monkeypatch.setitem(fake1doc.PROCESSOS["AAAA1111BBBB2222CCCC"], "pai", ("31.700/2026", "DDDD3333EEEE4444FFFF"))
     monkeypatch.setitem(fake1doc.PROCESSOS["DDDD3333EEEE4444FFFF"], "pai", ("28.133/2026", "EE83F4FF471135384C9D6F40"))
+    # o 31.700 confirma: emitiu o 31.632 a partir dele
+    monkeypatch.setitem(fake1doc.PROCESSOS["DDDD3333EEEE4444FFFF"], "emissoes", [
+        ("Proc. Administrativo", "31.632/2026", "AAAA1111BBBB2222CCCC", datetime.now() - timedelta(days=2))])
     fake1doc.instalar(monkeypatch)
     argv = busca_argv.montar_argv({"caixas": ["entrada"]}, pasta_saida=str(dados["saida"]))
     busca.main(argv + ["--pausa", "0"], cred=cred)
@@ -472,3 +475,32 @@ def test_busca_origem_cache_antigo_sem_hash(dados, cred, monkeypatch):
     ws = load_workbook(saida)["Resultado"]
     assert "hash=DDDD3333EEEE4444FFFF" in _link(ws, "Processo de origem", _linha_de(ws, "31.632/2026")).target
     assert _link(ws, "Processo de origem", _linha_de(ws, "31.700/2026")) is None
+
+
+def test_busca_cache_antigo_numero_sem_confirmacao_sem_link(dados, cred, monkeypatch):
+    """Sem hash, o número sozinho pode ser de outro documento (memorando e processo têm numeração
+    própria): só vale o processo com aquele número que confirma o vínculo do outro lado."""
+    from ferramentas1doc import busca, busca_argv
+    # 31.632 diz vir do 31.700 e ter emitido um "31.700" sem link; o processo 31.700 não confirma nada
+    monkeypatch.setitem(fake1doc.PROCESSOS["AAAA1111BBBB2222CCCC"], "pai", ("31.700/2026", "DDDD3333EEEE4444FFFF"))
+    monkeypatch.setitem(fake1doc.PROCESSOS["AAAA1111BBBB2222CCCC"], "emissoes", [
+        ("Memorando", "31.700/2026", "", datetime.now() - timedelta(days=2))])
+    fake1doc.instalar(monkeypatch)
+    argv = busca_argv.montar_argv({"caixas": ["entrada"]}, pasta_saida=str(dados["saida"]))
+    busca.main(argv + ["--pausa", "0"], cred=cred)
+    arq = os.path.join(str(dados["dados"]), "1doc_cache.json")
+    with open(arq, encoding="utf-8") as f:
+        cache = json.load(f)
+    for det in cache["det"].values():
+        det.pop("pai_hash", None)
+    with open(arq, "w", encoding="utf-8") as f:
+        json.dump(cache, f)
+    fake1doc.instalar(monkeypatch, logado=False)
+    saida = os.path.join(str(dados["saida"]), "sem_confirmacao.xlsx")
+    busca.main(["--offline", "--saida", saida])
+    ws = load_workbook(saida)["Resultado"]
+    lin = _linha_de(ws, "31.632/2026")
+    assert ws.cell(row=lin, column=next(c.column for c in ws[1] if c.value == "Processos derivados")).value \
+        == "31.700/2026"
+    assert _link(ws, "Processo de origem", lin) is None
+    assert _link(ws, "Processos derivados", lin) is None

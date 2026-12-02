@@ -1416,14 +1416,27 @@ def consolidar(item: dict | None, det: dict | None, agora: datetime, op, uni: Un
         lambda n, h: endereco_citado(n, h, uni, base, itd))
     # Links das colunas Processo de origem, Processos derivados e Novos processos (vínculo):
     # o do primeiro número da célula com endereço conhecido (o Excel aceita um link por célula)
-    def endereco(numero, hash_=""):
-        return endereco_citado(numero, hash_, uni, base, itd) if numero or hash_ else ""
+    # Sem hash, o número sozinho não basta: memorando e processo têm numeração própria. Vale o
+    # documento com aquele número só se ele confirma o vínculo do outro lado.
+    proprio = norm_numero(r["numero"] or "") or ""
+
+    def endereco(numero, hash_, confirma):
+        if hash_:
+            return endereco_citado(numero, hash_, uni, base, itd)
+        d = uni.por_numero.get(norm_numero(numero or "") or "") if uni is not None and proprio else None
+        return endereco_citado(numero, "", uni, base, itd) if d is not None and confirma(d) else ""
+
+    def emitiu_este(d):    # o pai candidato registra este como derivado
+        return proprio in (d.get("derivados") or [])
+
+    def veio_deste(d):     # o derivado candidato registra este como origem
+        return norm_numero(d.get("pai") or "") == proprio
 
     hash_emissao = {e.get("numero"): e.get("hash", "") for e in det.get("emissoes") or []}
-    r["pai_url"] = endereco(det.get("pai", ""), det.get("pai_hash", "")) if det.get("pai") else ""
-    r["derivados_url"] = next((u for u in (endereco(n, hash_emissao.get(n, ""))
+    r["pai_url"] = endereco(det["pai"], det.get("pai_hash", ""), emitiu_este) if det.get("pai") else ""
+    r["derivados_url"] = next((u for u in (endereco(n, hash_emissao.get(n, ""), veio_deste)
                                            for n in det.get("derivados") or []) if u), "")
-    r["novos_url"] = next((u for u in (n.get("url") or endereco(n["numero"], n.get("hash", ""))
+    r["novos_url"] = next((u for u in (n.get("url") or endereco(n["numero"], n.get("hash", ""), veio_deste)
                                        for n in novos) if u), "")
     if det and not citados_atuais(det):
         r["_obs"].append("menções não lidas: detalhe gravado por versão anterior (rode com acesso ao 1Doc)")
