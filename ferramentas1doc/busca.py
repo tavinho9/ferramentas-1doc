@@ -924,8 +924,9 @@ def secretaria_emissora(soup) -> str:
     alvo = (origem.get("value") or "").strip() if origem else ""
     badges = soup.select("span[data-id_setor]")
     escolhido = next((b for b in badges if alvo and b.get("data-id_setor") == alvo), None)
-    if escolhido is None and not alvo and badges:
-        escolhido = badges[0]
+    if escolhido is None:   # como em Faltantes: sem o badge de origem, o primeiro com title
+        escolhido = next((b for b in badges if b.get("title") or b.get("data-original-title")),
+                         badges[0] if badges else None)
     if escolhido is None:
         return ""
     titulo = escolhido.get("title") or escolhido.get("data-original-title") or ""
