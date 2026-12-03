@@ -145,3 +145,19 @@ def test_citados_ignora_numero_do_processo_licitatorio():
 def test_citacoes_ignora_numero_do_processo_licitatorio(modulo):
     assert modulo.citacoes(FORMALIZACAO, {"numero": "41.039/2026", "ano": "2026"}) == (
         [], ["40.001/2026", "38.364/2026"])
+
+
+def test_busca_ignora_despacho_cancelado_e_aviso():
+    from bs4 import BeautifulSoup
+    desp = busca._despachos(BeautifulSoup(PAGINA_COM_DESPACHO_CANCELADO, busca.PARSER))
+    assert [d["texto"] for d in desp] == ["Segue o edital para assinatura."]
+    assert busca.cancelamento_citado(PAGINA_COM_DESPACHO_CANCELADO) == {}
+
+
+def test_busca_cancelamento_no_ultimo_despacho_valido():
+    html = PAGINA_COM_DESPACHO_CANCELADO + _timeline(_tabela(10, "<p>A demanda foi cancelada pela "
+                                                                   "secretaria.</p>"), 50)
+    c = busca.cancelamento_citado(html)
+    assert c["onde"] == "Despacho 10- 41.039/2026" and "cancelada" in c["trecho"]
+    sem = PAGINA_COM_DESPACHO_CANCELADO + _timeline(_tabela(10, "<p>Não há cancelamento: segue.</p>"), 50)
+    assert busca.cancelamento_citado(sem) == {}

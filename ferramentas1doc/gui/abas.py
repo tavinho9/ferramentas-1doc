@@ -174,6 +174,10 @@ class AbaBusca(ttk.Frame):
         ttk.Checkbutton(e, text="Não repetir processos que já aparecem como processo de origem",
                         variable=self.v["sem_repetir_origem"]).grid(row=8, column=0, columnspan=3, sticky="w",
                                                                     padx=8, pady=(4, 2))
+        self.v["sem_cancelados"] = tk.BooleanVar()
+        ttk.Checkbutton(e, text="Tirar os que citam cancelamento no último despacho",
+                        variable=self.v["sem_cancelados"]).grid(row=9, column=0, columnspan=3, sticky="w",
+                                                                padx=8, pady=(0, 2))
 
         # Datas
         d = ttk.LabelFrame(corpo, text="Datas e mudanças de etapa")

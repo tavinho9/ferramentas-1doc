@@ -603,8 +603,13 @@ def _data_hora_evento(m) -> datetime | None:
 
 
 def _despachos(soup) -> list[dict]:
+    from .faltantes import aviso_de_cancelamento, despacho_cancelado
     out = []
     for i, tb in enumerate(soup.select("table.despacho")):
+        # O despacho que o 1Doc cancelou continua na página (recolhido) e o 1Doc publica um aviso
+        # do cancelamento: nenhum dos dois é movimentação do processo (como no Faltantes)
+        if despacho_cancelado(tb) or aviso_de_cancelamento(tb):
+            continue
         th = tb.find("th") or tb
         d_el = th.select_one('.despacho_data[title^="Em "]') or th.select_one(".despacho_data")
         dt = dt_br(d_el.get("title") or txt(d_el)) if d_el else None
@@ -937,6 +942,18 @@ def secretaria_emissora(soup) -> str:
     return resolver_secretaria(sigla) if sigla else ""
 
 
+def cancelamento_citado(html: str) -> dict:
+    """Mesma regra da aba Faltantes: o último despacho válido (sem o cancelado pelo 1Doc e o aviso
+    dele; sem despacho, o texto de abertura) cita cancelamento sem negação logo antes? Devolve
+    {'onde', 'trecho'} ou {} (conferido, sem cancelamento)."""
+    from . import faltantes
+    d = faltantes.cancelamento_em(faltantes.ler_despachos(html))
+    if not d:
+        return {}
+    return {"onde": d["rotulo"] or d["data"] or "último despacho",
+            "trecho": faltantes.trecho_em_volta(d["texto"], faltantes.posicao_cancelamento(d["texto"]))}
+
+
 def parse_detalhe(html: str, agora: datetime) -> dict:
     soup = BeautifulSoup(html, PARSER)
     if sessao_caiu(html, soup):
@@ -1050,6 +1067,7 @@ def parse_detalhe(html: str, agora: datetime) -> dict:
         "status_setor": status_setor, "derivados": derivados, "emissoes": emissoes,
         "citados": _citados(soup, norm_numero(numero or ""), hash_.upper()), "citados_v": CITADOS_VERSAO,
         "n_despachos": len(desp), "despachos": desp[-GUARDAR_DESPACHOS:], "transicoes": trans,
+        "cancelamento": cancelamento_citado(html),
         "coletado_em": iso(agora), "versao": VERSAO,
     }
 
@@ -1426,6 +1444,8 @@ def consolidar(item: dict | None, det: dict | None, agora: datetime, op, uni: Un
         "situacao": det.get("situacao", ""),
         "status_setor": det.get("status_setor", ""),
         "pai": det.get("pai", ""),
+        # None: detalhe gravado antes de a busca ler o cancelamento (não conferido)
+        "cancelamento": det.get("cancelamento") if det else None,
         "derivados": ", ".join(det.get("derivados") or []),
         "novos": novos,
         "novos_texto": texto_novos(novos),
@@ -1468,6 +1488,11 @@ def consolidar(item: dict | None, det: dict | None, agora: datetime, op, uni: Un
                                            for n in det.get("derivados") or []) if u), "")
     r["novos_url"] = next((u for u in (n.get("url") or endereco(n["numero"], n.get("hash", ""), veio_deste)
                                        for n in novos) if u), "")
+    canc = r["cancelamento"]
+    r["cancelado"] = f"{canc['onde']}: {canc['trecho']}" if canc else ""
+    if det and canc is None:
+        r["_obs"].append("cancelamento não conferido: detalhe gravado por versão anterior "
+                         "(rode com acesso ao 1Doc)")
     if det and not citados_atuais(det):
         r["_obs"].append("menções não lidas: detalhe gravado por versão anterior (rode com acesso ao 1Doc)")
     # Etapa reservada ao setor logado? (data-restrito_para_id_setor contém o id do setor da sessão)
@@ -1495,16 +1520,19 @@ def sem_repetir_origem(regs: list[dict], uni: Universo | None = None) -> tuple[l
     licitação, o de origem é a fase anterior, que já saiu dela. Vale o processo seguinte que está
     no resultado e também o que ficou de fora por outro filtro (por exemplo, a Abertura que já
     passou da etapa de 'Ainda não chegou a'): todos os abertos nesta busca ou no cache (`uni`).
+    O processo seguinte cujo último despacho cita cancelamento não conta: a licitação não seguiu.
     Devolve (linhas que ficam, omitidos como 'N/AAAA (origem de M/AAAA)')."""
     filhos = {}
     for r in regs:
         pai = norm_numero(r.get("pai") or "")
-        if pai:
+        if pai and not r.get("cancelamento"):
             filhos.setdefault(pai, []).append(r["numero"])
     if uni is not None:
         for pai, ns in uni.filhos.items():
             for n in ns:
-                if eh_processo(uni.por_numero[n].get("tipo_doc", "")) and n not in filhos.get(pai, []):
+                d = uni.por_numero[n]
+                if (eh_processo(d.get("tipo_doc", "")) and not d.get("cancelamento")
+                        and n not in filhos.get(pai, [])):
                     filhos.setdefault(pai, []).append(n)
     ficam, omitidos = [], []
     for r in regs:
@@ -1644,6 +1672,9 @@ def montar_filtros(a) -> list[Filtro]:
     if a.objeto:
         F.append(Filtro(f"objeto ∋ {' OU '.join(a.objeto)}", "geral", "detalhe",
                         lambda r: contem(r["assunto"], a.objeto)))
+    if a.sem_cancelados:
+        F.append(Filtro("sem os que citam cancelamento no último despacho", "geral", "detalhe",
+                        lambda r: not r["cancelado"]))
     if a.situacao:
         F.append(Filtro(f"situação ∋ {' OU '.join(a.situacao)}", "geral", "detalhe",
                         lambda r: contem(r["situacao"], a.situacao)))
@@ -1716,7 +1747,8 @@ COLUNAS = [
     ("Última movimentação", "ult_mov", 17), ("Dias sem mov.", "dias_sem_mov", 9),
     ("Histórico de etapas", "historico", 60), ("Nº mudanças", "n_mudancas", 9),
     ("Cita setor-alvo", "cita_alvo", 10), ("Observação", "obs", 45), ("Situação", "situacao", 12),
-    ("Status no meu setor", "status_setor", 16), ("Processo de origem", "pai", 13),
+    ("Status no meu setor", "status_setor", 16),
+    ("Cancelamento citado (conferir)", "cancelado", 45), ("Processo de origem", "pai", 13),
     ("Processos derivados", "derivados", 16), ("Novo processo emitido em", "novo_processo_em", 17),
     ("Novos processos (vínculo)", "novos_texto", 30), ("Menções", "mencoes", 34),
     ("Setores envolvidos (caixa)", "para", 34), ("Caixa", "caixa", 14),
@@ -2045,7 +2077,8 @@ def executar(a, cli: Cliente1Doc | None, setor: str, agora: datetime) -> dict:
             sem_data_novo = bool(c) and "emissoes" not in c and bool(c.get("derivados"))
             # Detalhe gravado antes da leitura atual das menções: reabre (a coluna Menções precisa
             # delas); no --offline, só pesa no filtro de novo processo.
-            sem_citados = bool(c) and not citados_atuais(c)
+            # Também o gravado antes da leitura do cancelamento (coluna e filtro de cancelados).
+            sem_citados = bool(c) and (not citados_atuais(c) or "cancelamento" not in c)
             # Reaproveita só se a listagem é de agora e a última movimentação não mudou
             # (mudança de etapa sempre gera movimentação).
             reaproveita = c and not a.refazer and (a.offline or (
@@ -2057,6 +2090,9 @@ def executar(a, cli: Cliente1Doc | None, setor: str, agora: datetime) -> dict:
             elif reaproveita and sem_citados and mencoes:
                 falhas.append({"numero": k.split("|")[1], "obtido": "",
                                "motivo": "cache sem as menções a outros processos (modo offline)"})
+            elif reaproveita and "cancelamento" not in c and a.sem_cancelados:
+                falhas.append({"numero": k.split("|")[1], "obtido": "",
+                               "motivo": "cache sem a leitura do cancelamento (modo offline)"})
             elif reaproveita:
                 dets[k] = c
                 do_cache += 1
@@ -2123,7 +2159,8 @@ def executar(a, cli: Cliente1Doc | None, setor: str, agora: datetime) -> dict:
         ("Sem repetir origem",
          ("ligado: saem do resultado os processos que aparecem como 'Processo de origem' de outro "
           "processo (já seguiram para a fase seguinte), esteja o processo seguinte no resultado ou "
-          "fora dele por outro filtro (vale todo processo aberto nesta busca ou no cache). Omitidos: "
+          "fora dele por outro filtro (vale todo processo aberto nesta busca ou no cache). O processo "
+          "seguinte que cita cancelamento no último despacho não conta. Omitidos: "
           + ("; ".join(omitidos_origem) or "nenhum")) if a.sem_repetir_origem else "(desligado)"),
         ("Etapa", "Texto exato do quadro: etapa com 'Está aqui'; só 'Ficou aqui' → 'Saiu – Próxima'; "
                   "sem quadro → rótulo do documento + '(sem quadro de etapas padrão)'."),
@@ -2146,6 +2183,12 @@ def executar(a, cli: Cliente1Doc | None, setor: str, agora: datetime) -> dict:
                           "adiante na licitação (Elaboração → Fase Preparatória → Abertura); a data é a de emissão "
                           "do processo novo. Só conta processo: memorando, ofício etc. ficam de fora. 'Novo processo "
                           "emitido em' é o mais recente (com o filtro de período, o mais recente dentro dele)."),
+        ("Cancelamento", "Coluna 'Cancelamento citado (conferir)': o último despacho (sem o despacho que o "
+                         "1Doc cancelou e o aviso desse cancelamento; sem despacho, o texto de abertura) cita "
+                         "cancelamento (cancelar, cancelado, cancelamento…) sem negação logo antes ('não há "
+                         "cancelamento'). Mesma regra da aba Faltantes; vale conferir o trecho. "
+                         + ("Com --sem-cancelados, esses processos saem do resultado." if a.sem_cancelados
+                            else "Os processos continuam no resultado (use --sem-cancelados para tirá-los).")),
         ("Menções", resumo_mencoes),
         ("Coluna Menções", "Todos os processos citados no texto de abertura e nos despachos deste — menção do "
                            "1Doc, link ou número com 'processo', 'nº'… antes —, mesmo quando não dá para dizer "
@@ -2261,6 +2304,8 @@ filtros diferentes = E.""")
                    help="setor entre os envolvidos da coluna 'Para' da caixa (código inteiro ou último nível)")
     g.add_argument("--objeto", action="append", metavar="TXT", help="objeto contém TXT")
     g.add_argument("--situacao", action="append", metavar="TXT")
+    g.add_argument("--sem-cancelados", action="store_true",
+                   help="tira os processos cujo último despacho cita cancelamento (a regra da aba Faltantes)")
     g.add_argument("--cita-setor", metavar="COD", help="últimos N despachos citam o setor (ex.: SPOT-DCL-GP-CPPFI)")
     g.add_argument("--pessoa", action="append", metavar="NOME", help="variantes de nome que contam como o setor")
     g.add_argument("--ultimos-despachos", type=int, default=1, metavar="N", help="padrão: %(default)s")

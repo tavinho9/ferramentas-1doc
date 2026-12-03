@@ -160,8 +160,11 @@ def test_busca_sem_repetir_origem_no_formulario(janela):
         aba.v["sem_repetir_origem"].set(True)
         argv = busca_argv.montar_argv(aba.formulario())
         assert "--sem-repetir-origem" in argv and busca_argv.validar(argv) is None
+        aba.v["sem_cancelados"].set(True)
+        assert "--sem-cancelados" in busca_argv.montar_argv(aba.formulario())
     finally:
         aba.v["sem_repetir_origem"].set(False)
+        aba.v["sem_cancelados"].set(False)
 
 
 def test_busca_com_formulario_invalido(janela):
