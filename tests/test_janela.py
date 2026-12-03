@@ -151,6 +151,19 @@ def test_busca_novo_processo_no_formulario(janela):
             aba.v[chave].set("")
 
 
+def test_busca_sem_repetir_origem_no_formulario(janela):
+    from ferramentas1doc import busca_argv
+    aba = janela.abas[1]
+    aba.caixas["entrada"].set(True)
+    try:
+        assert "--sem-repetir-origem" not in busca_argv.montar_argv(aba.formulario())
+        aba.v["sem_repetir_origem"].set(True)
+        argv = busca_argv.montar_argv(aba.formulario())
+        assert "--sem-repetir-origem" in argv and busca_argv.validar(argv) is None
+    finally:
+        aba.v["sem_repetir_origem"].set(False)
+
+
 def test_busca_com_formulario_invalido(janela):
     aba = janela.abas[1]
     for v in aba.caixas.values():

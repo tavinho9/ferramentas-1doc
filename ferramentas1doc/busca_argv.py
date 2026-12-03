@@ -66,6 +66,7 @@ INTEIROS = {
 NOVO_PROCESSO = {"Sim": "--novo-processo", "Não": "--sem-novo-processo"}
 BOOLEANOS = {
     "etapa_exata": "--etapa-exata",
+    "sem_repetir_origem": "--sem-repetir-origem",
     "offline": "--offline",
     "refazer": "--refazer",
     "relogar": "--relogar",

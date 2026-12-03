@@ -506,3 +506,36 @@ def test_busca_cache_antigo_numero_sem_confirmacao_sem_link(dados, cred, monkeyp
         == "31.700/2026"
     assert _link(ws, "Processo de origem", lin) is None
     assert _link(ws, "Processos derivados", lin) is None
+
+
+def test_busca_sem_repetir_origem(dados, cred, monkeypatch):
+    """O processo que aparece como 'Processo de origem' de outra linha (a fase anterior) sai do resultado."""
+    from ferramentas1doc import busca, busca_argv
+    # 31.632 tem como pai o 31.700, que está na mesma caixa; o pai do 31.700 não está na busca
+    monkeypatch.setitem(fake1doc.PROCESSOS["AAAA1111BBBB2222CCCC"], "pai", ("31.700/2026", "DDDD3333EEEE4444FFFF"))
+    monkeypatch.setitem(fake1doc.PROCESSOS["DDDD3333EEEE4444FFFF"], "pai", ("28.133/2026", "EE83F4FF471135384C9D6F40"))
+    fake1doc.instalar(monkeypatch)
+    argv = busca_argv.montar_argv({"caixas": ["entrada"]}, pasta_saida=str(dados["saida"]))
+    todos = busca.main(argv + ["--pausa", "0", "--sem-xlsx"], cred=cred)
+    assert {"31.632/2026", "31.700/2026"} <= {r["numero"] for r in todos["regs"]}
+    assert dict(todos["params"])["Sem repetir origem"] == "(desligado)"
+
+    argv = busca_argv.montar_argv({"caixas": ["entrada"], "sem_repetir_origem": True},
+                                  pasta_saida=str(dados["saida"]))
+    assert "--sem-repetir-origem" in argv
+    res = busca.main(argv + ["--pausa", "0"], cred=cred)
+    numeros = [r["numero"] for r in res["regs"]]
+    assert "31.632/2026" in numeros and "31.700/2026" not in numeros
+    assert len(numeros) == len(todos["regs"]) - 1
+    params = dict(res["params"])
+    assert "31.700/2026" in params["Sem repetir origem"]
+    assert "omitidos por já serem origem 1" in params["Contagens"]
+
+
+def test_sem_repetir_origem_em_cadeia():
+    from ferramentas1doc import busca
+    regs = [{"numero": "100/2026", "pai": ""}, {"numero": "200/2026", "pai": "100/2026"},
+            {"numero": "300/2026", "pai": "200/2026"}, {"numero": "400/2026", "pai": "9.999/2025"}]
+    ficam, omitidos = busca.sem_repetir_origem(regs)
+    assert [r["numero"] for r in ficam] == ["300/2026", "400/2026"]
+    assert omitidos == ["100/2026", "200/2026"]
