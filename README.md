@@ -154,8 +154,19 @@ Preparatória que já tem Abertura). Vale mesmo quando o processo seguinte não
 entra na planilha por causa de outro filtro, como a Abertura que já passou
 da etapa informada em *Ainda não chegou a*: conta todo processo que a busca
 já abriu, agora ou em buscas anteriores. Os números omitidos aparecem na aba
-*Parâmetros*, cada um com o processo seguinte. Na linha de comando, a opção
-é `--sem-repetir-origem`.
+*Parâmetros*, cada um com o processo seguinte. Um processo seguinte que foi
+cancelado (veja abaixo) não conta: o de origem continua na lista. Na linha
+de comando, a opção é `--sem-repetir-origem`.
+
+**Processos cancelados.** A Busca usa a mesma regra da aba *Faltantes*: o
+último despacho do processo (ou, sem despacho, o texto de abertura) cita
+cancelamento ("cancelar", "cancelado", "cancelamento"…), sem negação logo
+antes ("não há cancelamento"). A coluna *Cancelamento citado (conferir)*
+mostra onde e o trecho, para você confirmar. Os processos continuam na
+planilha; para tirá-los, marque **Tirar os que citam cancelamento no último
+despacho** (no quadro *Etapa e posição*, ou `--sem-cancelados`). O despacho
+que o próprio 1Doc cancelou e o aviso desse cancelamento não contam como
+último despacho.
 
 **Outras opções.** Os filtros mais usados têm campo próprio. Os demais vão
 no campo **Outras opções**; o botão **Ver todas as opções…** mostra a lista
@@ -165,6 +176,8 @@ rápida).
 
 **O que sai na planilha.** Além das colunas do processo, a planilha traz:
 
+- *Cancelamento citado (conferir)*: o despacho que cita cancelamento e o
+  trecho (veja *Processos cancelados*, acima);
 - *Secretaria*: o nome por extenso da secretaria que emitiu o processo
   (a do setor de origem), como na aba Faltantes;
 - *Novo processo emitido em*: a data do novo processo mais recente (ou do

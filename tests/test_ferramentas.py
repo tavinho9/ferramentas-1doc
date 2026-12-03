@@ -571,3 +571,53 @@ def test_sem_repetir_origem_usa_os_processos_fora_do_resultado():
     ficam, omitidos = busca.sem_repetir_origem(regs, uni)
     assert [r["numero"] for r in ficam] == ["300/2026"]
     assert omitidos == ["100/2026 (origem de 200/2026)"]
+
+
+def test_busca_cancelamento(dados, cred, monkeypatch):
+    """Último despacho cita cancelamento: coluna para conferir; --sem-cancelados tira o processo;
+    o processo seguinte cancelado não faz o de origem sair em --sem-repetir-origem."""
+    from ferramentas1doc import busca, busca_argv
+    monkeypatch.setitem(fake1doc.PROCESSOS["AAAA1111BBBB2222CCCC"], "pai", ("31.700/2026", "DDDD3333EEEE4444FFFF"))
+    monkeypatch.setitem(fake1doc.PROCESSOS["AAAA1111BBBB2222CCCC"], "despacho",
+                        "A demanda foi cancelada pela secretaria.")
+    fake1doc.instalar(monkeypatch)
+    argv = busca_argv.montar_argv({"caixas": ["entrada"]}, pasta_saida=str(dados["saida"]))
+    res = busca.main(argv + ["--pausa", "0"], cred=cred)
+    ws = load_workbook(res["arquivo"])["Resultado"]
+    col = next(c.column_letter for c in ws[1] if c.value == "Cancelamento citado (conferir)")
+    assert "cancelada" in ws[f"{col}{_linha_de(ws, '31.632/2026')}"].value
+    assert ws[f"{col}{_linha_de(ws, '31.700/2026')}"].value in (None, "")
+
+    form = {"caixas": ["entrada"], "sem_cancelados": True, "sem_repetir_origem": True}
+    argv = busca_argv.montar_argv(form, pasta_saida=str(dados["saida"]))
+    assert "--sem-cancelados" in argv and busca_argv.validar(argv) is None
+    res = busca.main(argv + ["--pausa", "0", "--sem-xlsx"], cred=cred)
+    # 31.632 sai por estar cancelado; 31.700 fica: o processo seguinte dele foi cancelado
+    assert [r["numero"] for r in res["regs"]] == ["31.700/2026"]
+    assert "nenhum" in dict(res["params"])["Sem repetir origem"]
+
+
+def test_busca_cache_sem_leitura_do_cancelamento(dados, cred, monkeypatch):
+    """Detalhe gravado antes da leitura do cancelamento: online é reaberto; no --offline, com
+    --sem-cancelados, vira lacuna declarada."""
+    from ferramentas1doc import busca
+    monkeypatch.setitem(fake1doc.PROCESSOS["AAAA1111BBBB2222CCCC"], "despacho", "Processo cancelado.")
+    fake1doc.instalar(monkeypatch)
+    base = ["--caixas", "entrada", "--pausa", "0", "--sem-xlsx"]
+    busca.main(base, cred=cred)
+    arq = os.path.join(str(dados["dados"]), "1doc_cache.json")
+    with open(arq, encoding="utf-8") as f:
+        cache = json.load(f)
+    for det in cache["det"].values():
+        det.pop("cancelamento", None)
+    with open(arq, "w", encoding="utf-8") as f:
+        json.dump(cache, f)
+    fake1doc.instalar(monkeypatch, logado=False)
+    res = busca.main(["--offline", "--sem-xlsx", "--sem-cancelados"])
+    assert res["regs"] == [] and {f["motivo"] for f in res["falhas"]} == {
+        "cache sem a leitura do cancelamento (modo offline)"}
+    velho = busca.main(["--offline", "--sem-xlsx"])["regs"]
+    assert len(velho) == 2 and all("cancelamento não conferido" in "; ".join(r["_obs"]) for r in velho)
+    fake1doc.instalar(monkeypatch)
+    res = busca.main(base + ["--sem-cancelados"], cred=cred)
+    assert [r["numero"] for r in res["regs"]] == ["31.700/2026"]
