@@ -1490,16 +1490,28 @@ def consolidar(item: dict | None, det: dict | None, agora: datetime, op, uni: Un
     return r
 
 
-def sem_repetir_origem(regs: list[dict]) -> tuple[list[dict], list[str]]:
-    """Tira do resultado os processos que são o 'Processo de origem' de outra linha do mesmo
-    resultado: na licitação, o de origem é a fase anterior, que já saiu dela (o processo
-    seguinte está na lista). Devolve (linhas que ficam, números omitidos)."""
-    origens = {norm_numero(r.get("pai") or "") for r in regs} - {None}
+def sem_repetir_origem(regs: list[dict], uni: Universo | None = None) -> tuple[list[dict], list[str]]:
+    """Tira do resultado os processos que são o 'Processo de origem' de outro processo: na
+    licitação, o de origem é a fase anterior, que já saiu dela. Vale o processo seguinte que está
+    no resultado e também o que ficou de fora por outro filtro (por exemplo, a Abertura que já
+    passou da etapa de 'Ainda não chegou a'): todos os abertos nesta busca ou no cache (`uni`).
+    Devolve (linhas que ficam, omitidos como 'N/AAAA (origem de M/AAAA)')."""
+    filhos = {}
+    for r in regs:
+        pai = norm_numero(r.get("pai") or "")
+        if pai:
+            filhos.setdefault(pai, []).append(r["numero"])
+    if uni is not None:
+        for pai, ns in uni.filhos.items():
+            for n in ns:
+                if eh_processo(uni.por_numero[n].get("tipo_doc", "")) and n not in filhos.get(pai, []):
+                    filhos.setdefault(pai, []).append(n)
     ficam, omitidos = [], []
     for r in regs:
         n = norm_numero(r.get("numero") or "")
-        if n and n in origens:
-            omitidos.append(r["numero"])
+        f = [x for x in filhos.get(n, []) if norm_numero(x) != n] if n else []
+        if f:
+            omitidos.append(f"{r['numero']} (origem de {', '.join(f)})")
         else:
             ficam.append(r)
     return ficam, omitidos
@@ -2088,9 +2100,9 @@ def executar(a, cli: Cliente1Doc | None, setor: str, agora: datetime) -> dict:
             regs.append(r)
     omitidos_origem = []
     if a.sem_repetir_origem:
-        regs, omitidos_origem = sem_repetir_origem(regs)
+        regs, omitidos_origem = sem_repetir_origem(regs, uni)
         if omitidos_origem:
-            print(f"Omitidos por já serem processo de origem de outra linha: {', '.join(omitidos_origem)}")
+            print(f"Omitidos por já serem processo de origem de outro processo: {'; '.join(omitidos_origem)}")
     regs = ordenar(regs, a.ordenar)
 
     if not a.sem_cache:
@@ -2109,9 +2121,10 @@ def executar(a, cli: Cliente1Doc | None, setor: str, agora: datetime) -> dict:
                       f"({do_cache} do cache) · falhas {len(falhas)} · resultado {len(regs)}"
                       + (f" · omitidos por já serem origem {len(omitidos_origem)}" if a.sem_repetir_origem else "")),
         ("Sem repetir origem",
-         ("ligado: saem do resultado os processos que aparecem na coluna 'Processo de origem' de outra "
-          "linha (já seguiram para a fase seguinte, que está no resultado). Omitidos: "
-          + (", ".join(omitidos_origem) or "nenhum")) if a.sem_repetir_origem else "(desligado)"),
+         ("ligado: saem do resultado os processos que aparecem como 'Processo de origem' de outro "
+          "processo (já seguiram para a fase seguinte), esteja o processo seguinte no resultado ou "
+          "fora dele por outro filtro (vale todo processo aberto nesta busca ou no cache). Omitidos: "
+          + ("; ".join(omitidos_origem) or "nenhum")) if a.sem_repetir_origem else "(desligado)"),
         ("Etapa", "Texto exato do quadro: etapa com 'Está aqui'; só 'Ficou aqui' → 'Saiu – Próxima'; "
                   "sem quadro → rótulo do documento + '(sem quadro de etapas padrão)'."),
         ("Entrada na etapa", "Evento 'Mudança de etapa' da linha do tempo (data/hora com segundos); sem eventos, "

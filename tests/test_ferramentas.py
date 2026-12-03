@@ -528,8 +528,27 @@ def test_busca_sem_repetir_origem(dados, cred, monkeypatch):
     assert "31.632/2026" in numeros and "31.700/2026" not in numeros
     assert len(numeros) == len(todos["regs"]) - 1
     params = dict(res["params"])
-    assert "31.700/2026" in params["Sem repetir origem"]
+    assert "31.700/2026 (origem de 31.632/2026)" in params["Sem repetir origem"]
     assert "omitidos por já serem origem 1" in params["Contagens"]
+
+
+def test_busca_sem_repetir_origem_filho_fora_do_resultado(dados, cred, monkeypatch):
+    """O processo seguinte já passou da etapa de 'Ainda não chegou a' e fica fora do resultado:
+    o de origem sai mesmo assim (ele já saiu da fase anterior)."""
+    from ferramentas1doc import busca
+    # 31.632 (em Pesquisa de Mercado) veio do 31.700 (em Validação de Requisição)
+    monkeypatch.setitem(fake1doc.PROCESSOS["AAAA1111BBBB2222CCCC"], "pai", ("31.700/2026", "DDDD3333EEEE4444FFFF"))
+    fake1doc.instalar(monkeypatch)
+    base = ["--caixas", "entrada", "--antes-de", "Pesquisa de Mercado", "--pausa", "0", "--sem-xlsx"]
+    sem_opcao = busca.main(base, cred=cred)
+    assert [r["numero"] for r in sem_opcao["regs"]] == ["31.700/2026"]
+    res = busca.main(base + ["--sem-repetir-origem"], cred=cred)
+    assert res["regs"] == []
+    assert "31.700/2026 (origem de 31.632/2026)" in dict(res["params"])["Sem repetir origem"]
+    # no --offline, o processo seguinte vem do cache
+    fake1doc.instalar(monkeypatch, logado=False)
+    assert busca.main(["--offline", "--antes-de", "Pesquisa de Mercado", "--sem-xlsx",
+                       "--sem-repetir-origem"])["regs"] == []
 
 
 def test_sem_repetir_origem_em_cadeia():
@@ -538,4 +557,17 @@ def test_sem_repetir_origem_em_cadeia():
             {"numero": "300/2026", "pai": "200/2026"}, {"numero": "400/2026", "pai": "9.999/2025"}]
     ficam, omitidos = busca.sem_repetir_origem(regs)
     assert [r["numero"] for r in ficam] == ["300/2026", "400/2026"]
-    assert omitidos == ["100/2026", "200/2026"]
+    assert omitidos == ["100/2026 (origem de 200/2026)", "200/2026 (origem de 300/2026)"]
+
+
+def test_sem_repetir_origem_usa_os_processos_fora_do_resultado():
+    from ferramentas1doc import busca
+    uni = busca.Universo([
+        {"numero": "100/2026", "pai": "", "tipo_doc": "Proc. Administrativo"},
+        {"numero": "200/2026", "pai": "100/2026", "tipo_doc": "Proc. Administrativo"},   # fora do resultado
+        {"numero": "5/2026", "pai": "300/2026", "tipo_doc": "Memorando"},                # não é processo
+    ])
+    regs = [{"numero": "100/2026", "pai": ""}, {"numero": "300/2026", "pai": ""}]
+    ficam, omitidos = busca.sem_repetir_origem(regs, uni)
+    assert [r["numero"] for r in ficam] == ["300/2026"]
+    assert omitidos == ["100/2026 (origem de 200/2026)"]
