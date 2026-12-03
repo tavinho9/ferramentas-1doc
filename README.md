@@ -148,11 +148,14 @@ mais; nas seguintes, só é reaberto o que se movimentou.
 
 **Não repetir processos que já aparecem como processo de origem.** Com
 essa caixa marcada (no quadro *Etapa e posição*), sai do resultado o
-processo que aparece na coluna *Processo de origem* de outra linha do mesmo
-resultado. É a fase anterior da licitação, que já deu origem ao processo
-seguinte (por exemplo, a Fase Preparatória cuja Abertura também está na
-lista): fica só o processo mais adiantado. Os números omitidos aparecem na
-aba *Parâmetros*. Na linha de comando, a opção é `--sem-repetir-origem`.
+processo que é o *Processo de origem* de outro processo. É a fase anterior
+da licitação, que já deu origem ao processo seguinte (por exemplo, a Fase
+Preparatória que já tem Abertura). Vale mesmo quando o processo seguinte não
+entra na planilha por causa de outro filtro, como a Abertura que já passou
+da etapa informada em *Ainda não chegou a*: conta todo processo que a busca
+já abriu, agora ou em buscas anteriores. Os números omitidos aparecem na aba
+*Parâmetros*, cada um com o processo seguinte. Na linha de comando, a opção
+é `--sem-repetir-origem`.
 
 **Outras opções.** Os filtros mais usados têm campo próprio. Os demais vão
 no campo **Outras opções**; o botão **Ver todas as opções…** mostra a lista
