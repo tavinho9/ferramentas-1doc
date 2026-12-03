@@ -1490,6 +1490,21 @@ def consolidar(item: dict | None, det: dict | None, agora: datetime, op, uni: Un
     return r
 
 
+def sem_repetir_origem(regs: list[dict]) -> tuple[list[dict], list[str]]:
+    """Tira do resultado os processos que são o 'Processo de origem' de outra linha do mesmo
+    resultado: na licitação, o de origem é a fase anterior, que já saiu dela (o processo
+    seguinte está na lista). Devolve (linhas que ficam, números omitidos)."""
+    origens = {norm_numero(r.get("pai") or "") for r in regs} - {None}
+    ficam, omitidos = [], []
+    for r in regs:
+        n = norm_numero(r.get("numero") or "")
+        if n and n in origens:
+            omitidos.append(r["numero"])
+        else:
+            ficam.append(r)
+    return ficam, omitidos
+
+
 class Filtro:
     def __init__(self, descricao: str, grupo: str, fonte: str, pred, novo: bool = False):
         self.descricao, self.grupo, self.fonte, self.pred = descricao, grupo, fonte, pred
@@ -2071,6 +2086,11 @@ def executar(a, cli: Cliente1Doc | None, setor: str, agora: datetime) -> dict:
         r = consolidar(lista.get(k), dets.get(k), agora, a, uni)
         if r["numero"] and avaliar(r, filtros, excecao):
             regs.append(r)
+    omitidos_origem = []
+    if a.sem_repetir_origem:
+        regs, omitidos_origem = sem_repetir_origem(regs)
+        if omitidos_origem:
+            print(f"Omitidos por já serem processo de origem de outra linha: {', '.join(omitidos_origem)}")
     regs = ordenar(regs, a.ordenar)
 
     if not a.sem_cache:
@@ -2086,7 +2106,12 @@ def executar(a, cli: Cliente1Doc | None, setor: str, agora: datetime) -> dict:
                     f"despacho(s) citarem {a.excecao_cita_setor}" + (f" ou {', '.join(a.pessoa)}" if a.pessoa else "")
          if excecao else "(nenhuma)"),
         ("Contagens", f"listados {len(lista)} · após pré-filtro {len(candidatos)} · detalhados {len(dets)} "
-                      f"({do_cache} do cache) · falhas {len(falhas)} · resultado {len(regs)}"),
+                      f"({do_cache} do cache) · falhas {len(falhas)} · resultado {len(regs)}"
+                      + (f" · omitidos por já serem origem {len(omitidos_origem)}" if a.sem_repetir_origem else "")),
+        ("Sem repetir origem",
+         ("ligado: saem do resultado os processos que aparecem na coluna 'Processo de origem' de outra "
+          "linha (já seguiram para a fase seguinte, que está no resultado). Omitidos: "
+          + (", ".join(omitidos_origem) or "nenhum")) if a.sem_repetir_origem else "(desligado)"),
         ("Etapa", "Texto exato do quadro: etapa com 'Está aqui'; só 'Ficou aqui' → 'Saiu – Próxima'; "
                   "sem quadro → rótulo do documento + '(sem quadro de etapas padrão)'."),
         ("Entrada na etapa", "Evento 'Mudança de etapa' da linha do tempo (data/hora com segundos); sem eventos, "
@@ -2210,6 +2235,9 @@ filtros diferentes = E.""")
     g.add_argument("--novo-processo-de", metavar="DATA", help="…emitido a partir de DATA")
     g.add_argument("--novo-processo-ate", metavar="DATA", help="…emitido até DATA")
     g.add_argument("--sem-novo-processo", action="store_true", help="não emitiu nenhum novo processo")
+    g.add_argument("--sem-repetir-origem", action="store_true",
+                   help="não lista o processo que já aparece como 'Processo de origem' de outra linha do "
+                        "resultado (a fase anterior, que já deu origem ao processo seguinte)")
     g.add_argument("--sem-mencoes", action="store_true",
                    help="só a emissão normal: ignora o processo novo que cita este ou é citado nele "
                         "(e não monta o índice das caixas)")

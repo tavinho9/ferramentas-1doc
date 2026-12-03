@@ -170,6 +170,10 @@ class AbaBusca(ttk.Frame):
         self._campo_etapa(e, 5, 0, "passou_por", "Já passou por:", 24)
         self._campo(e, 6, 0, "dias_etapa_min", "Dias na etapa, mín.:", 6)
         self._campo(e, 7, 0, "dias_etapa_max", "Dias na etapa, máx.:", 6)
+        self.v["sem_repetir_origem"] = tk.BooleanVar()
+        ttk.Checkbutton(e, text="Não repetir processos que já aparecem como processo de origem",
+                        variable=self.v["sem_repetir_origem"]).grid(row=8, column=0, columnspan=3, sticky="w",
+                                                                    padx=8, pady=(4, 2))
 
         # Datas
         d = ttk.LabelFrame(corpo, text="Datas e mudanças de etapa")

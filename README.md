@@ -146,6 +146,14 @@ Com esse filtro ligado, a busca também consulta os processos das outras
 caixas do setor para descobrir quem cita quem. A primeira vez pode demorar
 mais; nas seguintes, só é reaberto o que se movimentou.
 
+**Não repetir processos que já aparecem como processo de origem.** Com
+essa caixa marcada (no quadro *Etapa e posição*), sai do resultado o
+processo que aparece na coluna *Processo de origem* de outra linha do mesmo
+resultado. É a fase anterior da licitação, que já deu origem ao processo
+seguinte (por exemplo, a Fase Preparatória cuja Abertura também está na
+lista): fica só o processo mais adiantado. Os números omitidos aparecem na
+aba *Parâmetros*. Na linha de comando, a opção é `--sem-repetir-origem`.
+
 **Outras opções.** Os filtros mais usados têm campo próprio. Os demais vão
 no campo **Outras opções**; o botão **Ver todas as opções…** mostra a lista
 completa, com a explicação de cada uma. Por exemplo, `--sem-mencoes` faz a
