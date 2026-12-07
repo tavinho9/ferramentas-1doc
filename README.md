@@ -9,7 +9,7 @@ janela só, dividida em quatro abas:
 | **Processos do dia** | Lista os processos emitidos num dia, com a etapa em que cada um está agora | `processos novos DD.MM.xlsx` |
 | **Busca** | Procura processos por etapa, fase, datas, mudanças de etapa e emissão de novo processo | `Busca 1Doc ….xlsx` |
 | **Faltantes na planilha** | Aponta os processos emitidos no período escolhido, ainda antes da Pesquisa de Mercado, que não estão na sua planilha de acompanhamento | `<sua planilha>_faltantes_….xlsx` |
-| **Verificar planilha** | Aponta os processos da sua planilha de acompanhamento que já chegaram à Pesquisa de Mercado | `<sua planilha>_verificada_….xlsx` |
+| **Verificar planilha** | Aponta os processos da sua planilha de acompanhamento que já chegaram à Pesquisa de Mercado, seguindo o processo em que a demanda continuou, e avisa repetições e cancelamentos | `<sua planilha>_verificada_….xlsx` |
 
 A sua planilha de acompanhamento nunca é alterada: o resultado sai sempre
 num arquivo novo.
@@ -245,20 +245,42 @@ uma etapa posterior), com as colunas *Etapa atual*, *Processo pai*,
   *Observação* diz "Continuou em …" com a etapa da própria linha. A linha
   entra se ela ou a Abertura nova chegou à Pesquisa de Mercado.
 - **Cancelamento citado (conferir)**: o último despacho cita cancelamento,
-  na própria linha ou no processo que decide a linha.
+  na própria linha ou no processo que decide a linha. A regra é a mesma da
+  aba *Faltantes* (veja *Processos cancelados* naquela aba). Quando é o
+  processo que decide a linha, o número dele vem na frente.
 - **Repetição (conferir)**: a mesma demanda aparece mais de uma vez na
-  planilha (o mesmo número, ou o processo e o seguinte dele), ou outra
-  Abertura com a mesma Fase Preparatória pode ser duplicidade. Os números
-  de linha são os da planilha gerada.
+  planilha. A coluna diz como:
+  - *mesmo número na linha N*: o mesmo processo em outra linha;
+  - *processo seguinte X na linha N*: o processo emitido a partir deste, o
+    processo novo ou a Abertura em que esta continuou também está na
+    planilha (por exemplo, a Fase Preparatória e a Abertura dela);
+  - *processo anterior X na linha N*: o contrário, o processo de onde este
+    veio também está na planilha;
+  - *possível duplicidade: X também é Abertura de P*: outra Abertura, não
+    cancelada, saiu da mesma Fase Preparatória.
+
+  Os números de linha são os da planilha gerada.
+
+Vale conferir as linhas cuja *Observação* diz *citado neste* ou *cita
+este*: o vínculo veio de uma citação no despacho, e uma simples referência
+a outro processo ("ver também o processo nº …") também conta.
 
 Por padrão nenhuma linha que chegou é tirada. Duas caixas, desmarcadas,
-tiram linhas: **Não repetir a mesma demanda** (tira a linha cujo processo
-seguinte também está na planilha e as repetições do mesmo número; fica a
-1ª) e **Tirar os que citam cancelamento no último despacho**. As linhas
-tiradas aparecem nas *Mensagens*, com o motivo.
+tiram linhas:
+
+- **Não repetir a mesma demanda**: tira a linha cujo processo seguinte (não
+  cancelado) também está na planilha e as repetições do mesmo número (fica
+  a 1ª). Na linha de comando, `--sem-repetir`.
+- **Tirar os que citam cancelamento no último despacho**: tira a linha cujo
+  processo que a decide cita cancelamento. Na linha de comando,
+  `--sem-cancelados`.
+
+As linhas tiradas aparecem nas *Mensagens* ("Tirados da planilha"), com a
+linha da sua planilha e o motivo.
 
 Para achar o processo novo e a continuação, a aba lê as caixas do setor
-como a aba Busca e usa o mesmo cache: a primeira execução demora mais.
+como a aba Busca e usa o mesmo cache. A primeira execução demora mais; nas
+seguintes, só é reaberto o que se movimentou.
 
 ### Coluna Menções
 
@@ -268,7 +290,8 @@ despachos, mesmo quando não dá para saber qual é o processo de origem e qual
 é o novo. As marcas ajudam a ler:
 
 - *(pai)*: o processo de origem;
-- *(filho)*: o novo processo encontrado;
+- *(filho)*: o novo processo encontrado (no *Verificar*, também a Abertura
+  em que a linha continuou);
 - *(número no texto)*: citado só pelo número digitado.
 
 Clicar na célula abre o primeiro processo da lista. Um processo citado só
@@ -305,6 +328,10 @@ errado, envie o registro mais recente a quem dá suporte ao programa.
 - **"Interface não reconhecida" ou planilha vazia.** A conta está com o "novo
   visual da 1Doc" ligado. Desligue a chave no topo da caixa de entrada e
   execute de novo.
+- **A Verificar mostra a etapa de outro processo.** A linha continuou em
+  outro processo (o novo processo da Fase Preparatória, ou a Abertura que
+  substituiu a da linha). A *Observação* diz qual, como ele foi achado e,
+  em "etapa própria", a etapa do processo da linha.
 - **O antivírus bloqueou o programa.** Pode ser um alarme falso. Peça ao
   suporte de informática para liberar a pasta
   `%LOCALAPPDATA%\Programs\Ferramentas 1Doc`.
