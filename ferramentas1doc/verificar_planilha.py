@@ -130,6 +130,8 @@ origem além desta ou da mesma Fase Preparatória, com vínculo de origem
 ou de citação num sentido ou no outro) passa a ser decidida pela
 continuação, até 3 níveis: ela em Processo filho, a etapa dela na Etapa
 atual e, na Observação, "Continuou em X (vínculo): …; etapa própria: …".
+A linha entra na planilha se ela ou a continuação chegou à Pesquisa de
+Mercado.
 Vale para a linha que é Abertura e para a Abertura achada a partir da
 Elaboração / Fase Preparatória.
 
@@ -1096,7 +1098,11 @@ def buscar_continuacao(ctx, a, pagina, det, nivel=1, vistos=None):
     det["numero"] = det.get("numero") or a["numero"]
     pai = busca.norm_numero(det.get("pai") or "")
     hashes, numeros = citacoes(pagina, a)
-    hashes = [h.upper() for h in hashes]
+    # links: só os que a Busca conta como citação de processo (a menção a memorando, ofício,
+    # parecer… não é candidata e a página dela não é baixada), sem o da própria origem
+    de_processo = {(c.get("hash") or "").upper() for c in det.get("citados") or []} - {""}
+    hashes = [h.upper() for h in hashes
+              if h.upper() in de_processo and h.upper() != (det.get("pai_hash") or "").upper()]
     conts = []
 
     def cita_a(det_c):
@@ -1232,7 +1238,8 @@ def aplicar_continuacao(res, conts):
     alvo = decisivo(principal)
     nos = _caminho(principal)
     cad = cadeia(principal)
-    res.update(novo=alvo, cadeia=cad, novos=[c["numero"] for c in conts], achados=conts)
+    res.update(novo=alvo, cadeia=cad, novos=[c["numero"] for c in conts], achados=conts,
+               veredito_proprio=res["veredito"])
     obs = f"Continuou em {cad} ({principal['vinculo']}): {alvo['obs']}"
     obs += "".join(f"; {t}" for t in _explica_continuacoes(nos))
     obs += f"; etapa própria: {res['etapa']}"
@@ -1580,11 +1587,16 @@ def _blocos(linhas):
 
 
 def entra(r):
-    """A linha vai para a planilha? Não, se uma opção a tirou (r["omitido"])."""
+    """A linha vai para a planilha? Não, se uma opção a tirou (r["omitido"]). A Abertura
+    que continuou em outra entra se ela ou a continuação chegou à etapa de corte (a que já
+    tinha chegado não sai porque continuou numa ainda antes); INCLUIR_NOVO_ANTES_CORTE vale
+    só para a Elaboração."""
     if not r["url"] or r.get("omitido"):
         return False
     if r["veredito"] == SIM:
         return True
+    if r.get("veredito_proprio") is not None:
+        return r["veredito_proprio"] == SIM
     return bool(INCLUIR_NOVO_ANTES_CORTE and r.get("novo"))
 
 

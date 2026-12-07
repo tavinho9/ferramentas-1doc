@@ -242,7 +242,8 @@ uma etapa posterior), com as colunas *Etapa atual*, *Processo pai*,
 - **Abertura que continuou em outra Abertura** (por exemplo, a que foi
   substituída por outra que cita o número dela): a linha passa a seguir a
   Abertura nova. Ela aparece em *Processo filho*, a etapa dela decide, e a
-  *Observação* diz "Continuou em …" com a etapa da própria linha.
+  *Observação* diz "Continuou em …" com a etapa da própria linha. A linha
+  entra se ela ou a Abertura nova chegou à Pesquisa de Mercado.
 - **Cancelamento citado (conferir)**: o último despacho cita cancelamento,
   na própria linha ou no processo que decide a linha.
 - **Repetição (conferir)**: a mesma demanda aparece mais de uma vez na
