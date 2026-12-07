@@ -21,13 +21,16 @@ passaram dela:
   • a aba original, formatação preservada, sem as linhas dos demais
     processos, mais as colunas
         Etapa atual (1Doc) | Processo pai | Processo filho | Menções |
-        Objeto (abertura) | Observação
+        Objeto (abertura) | Cancelamento citado (conferir) |
+        Repetição (conferir) | Observação
     - Processo pai: de onde o processo foi emitido (cabeçalho de origem)
     - Processo filho: o emitido a partir dele. Para a elaboração/fase
       preparatória, o processo conferido que decidiu o veredito, com a
       cadeia quando houver mais de um nível (37.923/2026 → 39.144/2026);
-      para os demais, os listados em "É base de" na página (só a tabela
-      "É base de" e os eventos "emitiu o …", nunca links em despachos)
+      para a Abertura que continuou em outra Abertura, a continuação
+      (ver CONTINUIDADE); para os demais, os listados em "É base de" na
+      página (só a tabela "É base de" e os eventos "emitiu o …", nunca
+      links em despachos)
     - Menções: todos os processos citados no texto de abertura e nos
       despachos (menção do 1Doc, link ou número com "processo", "nº"…
       antes), mesmo quando não dá para dizer se são o pai ou o filho;
@@ -40,6 +43,16 @@ passaram dela:
       "Abertura de Procedimento Licitatório"): o PRÓPRIO processo da linha,
       se ele for a abertura; senão, o filho de abertura; vazio se nenhum
       dos dois chegou à fase de abertura
+    - Cancelamento citado (conferir): o último despacho (sem despacho, o
+      texto de abertura) cita cancelamento, pela regra da aba Faltantes:
+      o da própria linha e o do processo que decide a linha (com o número
+      dele na frente)
+    - Repetição (conferir): a mesma demanda mais de uma vez na planilha:
+      "mesmo número na linha N", "processo seguinte X na linha N" (o
+      emitido dele, o processo novo ou a continuação), "processo anterior
+      X na linha N" e "possível duplicidade: X também é Abertura de P"
+      (outra Abertura, não cancelada, com a mesma origem). As linhas são
+      as da planilha gerada
     Se a planilha de entrada for uma saída anterior, as colunas com esses
     títulos (e a antiga "Novo processo") saem e o bloco é refeito no fim,
     com os valores atuais — anotações feitas à mão nelas não se mantêm.
@@ -48,6 +61,16 @@ passaram dela:
 Os processos que ficaram de fora (ainda antes, indeterminados ou não
 localizados) são listados no resumo do terminal. Se nenhum processo
 chegou, nenhum arquivo é gerado.
+
+OPÇÕES PARA TIRAR LINHAS (desligadas por padrão: sem elas nada sai)
+------------------------------------------------------------------
+  Não repetir a mesma demanda (--sem-repetir): tira a linha cujo
+    processo seguinte (não cancelado) também está na planilha gerada e as
+    repetições do mesmo número (fica a 1ª linha).
+  Tirar os que citam cancelamento (--sem-cancelados): tira a linha cujo
+    processo decisivo cita cancelamento no último despacho.
+  As linhas tiradas saem no resumo do terminal ("Tirados da planilha"),
+  com o número da linha na planilha de entrada e o motivo.
 
 COMO O PROCESSO É LOCALIZADO (do mais barato ao mais caro)
 ---------------------------------------------------------
@@ -90,9 +113,25 @@ Licitatório). O script procura esse processo e usa a etapa dele:
   - processo novo antes dela → NÃO (ou entra mesmo assim, se
     INCLUIR_NOVO_ANTES_CORTE = True)
   - nenhum processo novo encontrado → NÃO
-Os candidatos saem primeiro da lista "É base de" da própria página; o
-vínculo é conferido pelo cabeçalho do processo novo, que mostra o
-processo de origem (detalhes na seção NOVO PROCESSO, mais abaixo).
+Candidatos: a lista "É base de" da própria página, os processos citados
+nos despachos e, no índice das caixas do setor (o mesmo da aba Busca,
+guardado em 1doc_cache.json), quem tem este como origem e quem cita
+este. Vínculo, mostrado entre parênteses na Observação: "origem no
+1Doc" (cabeçalho de origem do processo novo), "citado neste" ou "cita
+este"; a citação só vale para Proc. Administrativo sem outra origem,
+emitido depois e adiante na família da licitação (a regra da Busca).
+Ordem: o não cancelado antes do cancelado, a origem antes da citação,
+depois o mais adiantado (detalhes na seção NOVO PROCESSO, mais abaixo).
+
+CONTINUIDADE A PARTIR DE ABERTURA
+---------------------------------
+A Abertura que continuou em outra Abertura (emitida depois, sem outra
+origem além desta ou da mesma Fase Preparatória, com vínculo de origem
+ou de citação num sentido ou no outro) passa a ser decidida pela
+continuação, até 3 níveis: ela em Processo filho, a etapa dela na Etapa
+atual e, na Observação, "Continuou em X (vínculo): …; etapa própria: …".
+Vale para a linha que é Abertura e para a Abertura achada a partir da
+Elaboração / Fase Preparatória.
 
 LOGIN
 -----
@@ -105,6 +144,7 @@ USO
     Linha de comando:
     python -m ferramentas1doc.verificar_planilha                 # abre seletor de arquivo
     python -m ferramentas1doc.verificar_planilha planilha.xlsx --aba "Planilha1"
+    python -m ferramentas1doc.verificar_planilha planilha.xlsx --sem-repetir --sem-cancelados
 """
 
 import argparse
@@ -1519,7 +1559,8 @@ LINK = dict(color="0563C1", underline="single")
 
 # Colunas acrescentadas no fim da aba, nesta ordem
 COLUNAS_NOVAS = ("Etapa atual (1Doc)", "Processo pai", "Processo filho", "Menções",
-                 "Objeto (abertura)", "Observação")
+                 "Objeto (abertura)", "Cancelamento citado (conferir)", "Repetição (conferir)",
+                 "Observação")
 # Colunas que este script (ou versão anterior) gera: se a planilha de
 # entrada for uma saída anterior, saem e o bloco é refeito junto, na ordem
 # acima, com valores atuais. Comparação sem acento e sem caixa.
@@ -1539,18 +1580,34 @@ def _blocos(linhas):
 
 
 def entra(r):
-    """A linha vai para a planilha?"""
-    if not r["url"]:
+    """A linha vai para a planilha? Não, se uma opção a tirou (r["omitido"])."""
+    if not r["url"] or r.get("omitido"):
         return False
     if r["veredito"] == SIM:
         return True
     return bool(INCLUIR_NOVO_ANTES_CORTE and r.get("novo"))
 
 
+def anotar_repeticoes(resultados, lin_cab, sem_repetir=False, sem_cancelados=False):
+    """Coluna 'Repetição (conferir)' e opções de tirar linhas, entre as linhas que vão
+    para a planilha (entra): marca as repetições, tira as que as opções pedem (r["omitido"])
+    e refaz o texto da coluna com as linhas da planilha gerada (as que ficaram, na posição
+    em que exportar as escreve). Devolve a lista de aplicar_opcoes, com as linhas da
+    planilha de entrada."""
+    entram = [r for r in resultados if entra(r)]
+    marcar_repeticoes(entram)
+    tirados = aplicar_opcoes(entram, sem_repetir, sem_cancelados)
+    ficam = sorted((r for r in entram if not r["omitido"]), key=lambda r: r["linha"])
+    na_saida = [dict(r, linha=max(lin_cab, 1) + 1 + i) for i, r in enumerate(ficam)]
+    marcar_repeticoes(na_saida)
+    for r, s in zip(ficam, na_saida):
+        r["repeticao"] = s["repeticao"]
+    return tirados
+
+
 def exportar(wb, ws, lin_cab, col_num, resultados, destino):
-    """Mantém na aba só as linhas que chegaram à etapa de corte, acrescenta
-    Etapa atual, Processo pai, Processo filho, Menções e Observação e liga o
-    autofiltro em todas as colunas.
+    """Mantém na aba só as linhas que chegaram à etapa de corte (e que nenhuma opção
+    tirou), acrescenta as COLUNAS_NOVAS e liga o autofiltro em todas as colunas.
     Devolve quantas linhas ficaram; com 0, não salva arquivo nenhum."""
     if not any(entra(r) for r in resultados):
         return 0
@@ -1605,7 +1662,8 @@ def exportar(wb, ws, lin_cab, col_num, resultados, destino):
 
     # Bloco das colunas novas no fim, com o estilo do cabeçalho do número
     ref = ws.cell(lin_cab, col_num)
-    col = dict(zip(("etapa", "pai", "filho", "mencoes", "objeto_filho", "obs"),
+    col = dict(zip(("etapa", "pai", "filho", "mencoes", "objeto_filho", "cancelamento",
+                    "repeticao", "obs"),
                    range(n_orig + 1, n_orig + 1 + len(COLUNAS_NOVAS))))
     for c, titulo in zip(col.values(), COLUNAS_NOVAS):
         cel = ws.cell(lin_cab, c, titulo)
@@ -1635,6 +1693,8 @@ def exportar(wb, ws, lin_cab, col_num, resultados, destino):
             escrever(linha, "filho", None)
         escrever(linha, "mencoes", r.get("mencoes"), r.get("mencoes_url"))
         escrever(linha, "objeto_filho", r.get("objeto_filho"))
+        escrever(linha, "cancelamento", texto_cancelamento(r))
+        escrever(linha, "repeticao", "; ".join(r.get("repeticao") or []))
         escrever(linha, "obs", r["obs"])
         cel = ws.cell(linha, col_num)
         cel.hyperlink = r["url"]
@@ -1777,11 +1837,14 @@ def escolher_arquivo():
     return input("Caminho da planilha .xlsx: ").strip().strip('"')
 
 
-def executar(caminho, aba, cred, pasta_saida=None, abrir=None, pasta_html=None):
+def executar(caminho, aba, cred, pasta_saida=None, abrir=None, pasta_html=None,
+             sem_repetir=False, sem_cancelados=False):
     """Verifica a planilha `caminho` (aba `aba`, None = a ativa) com as
     credenciais da sessão (sessao.obter_sessao). `pasta_html`: salva cada
-    página de processo baixada (diagnóstico). Devolve o caminho da planilha
-    gerada, ou None se nenhuma foi gerada."""
+    página de processo baixada (diagnóstico). `sem_repetir`: tira a linha cujo
+    processo seguinte também está na planilha e as repetições do mesmo número;
+    `sem_cancelados`: tira a linha cujo processo decisivo cita cancelamento.
+    Devolve o caminho da planilha gerada, ou None se nenhuma foi gerada."""
     global PASTA_HTML
     cfg = config.carregar()
     pasta_saida = pasta_saida or config.pasta_saida(cfg)
@@ -1858,12 +1921,13 @@ def executar(caminho, aba, cred, pasta_saida=None, abrir=None, pasta_html=None):
     nome = os.path.splitext(os.path.basename(caminho))[0]
     destino = os.path.join(pasta_saida,
                            f"{nome}_verificada_{datetime.now():%Y-%m-%d_%H%M}.xlsx")
+    tirados = anotar_repeticoes(resultados, lin_cab, sem_repetir, sem_cancelados)
     linhas = exportar(wb, ws, lin_cab, col, resultados, destino)   # 0 = nada salvo
 
     def numeros(cond):
         return [r["numero"] for r in por_numero.values() if cond(r)]
 
-    na_planilha = numeros(entra)
+    na_planilha = list(dict.fromkeys(r["numero"] for r in resultados if entra(r)))
     antes    = numeros(lambda r: r["url"] and not entra(r) and r["veredito"] == NAO)
     indet    = numeros(lambda r: r["url"] and not entra(r) and r["veredito"] == INDET)
     elab     = [r for r in por_numero.values() if r.get("elaboracao")]
@@ -1886,10 +1950,15 @@ def executar(caminho, aba, cred, pasta_saida=None, abrir=None, pasta_html=None):
         rotulo = (f"Chegaram à {ETAPA_CORTE} ou além"
                   + (" (ou com processo novo emitido)" if INCLUIR_NOVO_ANTES_CORTE else ""))
         print(f"{rotulo}: {len(na_planilha)}  → na planilha ({linhas} linha(s))")
-        print("Fora da planilha:")
+    elif tirados:
+        print("Nenhuma linha ficou na planilha: as opções tiraram todas.")
     else:
         print(f"Nenhum processo chegou à {ETAPA_CORTE} ou além.")
-        print("Situação dos demais:")
+    if tirados:
+        print(f"Tirados da planilha ({len(tirados)}):")
+        for t in tirados:
+            print(f"  {t}")
+    print("Fora da planilha:" if linhas else "Situação dos demais:")
     print(f"  ainda antes:      {len(antes)}")
     if indet:
         print(f"  indeterminados:   {len(indet)}  — {', '.join(indet)}")
@@ -1911,16 +1980,23 @@ def executar(caminho, aba, cred, pasta_saida=None, abrir=None, pasta_html=None):
 
 
 def main(argv=None):
-    """Linha de comando: python -m ferramentas1doc.verificar_planilha [planilha.xlsx] [--aba ABA] [--html PASTA]"""
+    """Linha de comando: python -m ferramentas1doc.verificar_planilha [planilha.xlsx] [--aba ABA]
+    [--html PASTA] [--sem-repetir] [--sem-cancelados]"""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     ap.add_argument("planilha", nargs="?")
     ap.add_argument("--aba", help="nome da aba (padrão: a ativa)")
     ap.add_argument("--html", metavar="PASTA",
                     help="salva cada página de processo baixada nesta pasta (diagnóstico)")
+    ap.add_argument("--sem-repetir", action="store_true",
+                    help="tira a linha cujo processo seguinte também está na planilha e as "
+                         "repetições do mesmo número (fica a 1ª)")
+    ap.add_argument("--sem-cancelados", action="store_true",
+                    help="tira a linha cujo processo decisivo cita cancelamento no último despacho")
     args = ap.parse_args(argv)
     caminho = args.planilha or escolher_arquivo()
     cred = sessao_1doc.obter_sessao()
-    return executar(caminho, args.aba, cred, pasta_html=args.html)
+    return executar(caminho, args.aba, cred, pasta_html=args.html,
+                    sem_repetir=args.sem_repetir, sem_cancelados=args.sem_cancelados)
 
 
 if __name__ == "__main__":
