@@ -158,8 +158,8 @@ já abriu, agora ou em buscas anteriores. Os números omitidos aparecem na aba
 cancelado (veja abaixo) não conta: o de origem continua na lista. Na linha
 de comando, a opção é `--sem-repetir-origem`.
 
-**Processos cancelados.** A Busca usa a mesma regra da aba *Faltantes*: o
-último despacho do processo (ou, sem despacho, o texto de abertura) cita
+**Processos cancelados.** A Busca usa a mesma regra da aba *Faltantes* (veja
+*Processos cancelados* naquela aba): o último despacho do processo (ou, sem despacho, o texto de abertura) cita
 cancelamento ("cancelar", "cancelado", "cancelamento"…), sem negação logo
 antes ("não há cancelamento"). A coluna *Cancelamento citado (conferir)*
 mostra onde e o trecho, para você confirmar. Os processos continuam na
@@ -176,6 +176,12 @@ rápida).
 
 **O que sai na planilha.** Além das colunas do processo, a planilha traz:
 
+- *Objeto*: nos processos de Abertura, a *Descrição do objeto* do
+  formulário, como nas abas *Processos do dia* e *Faltantes* (o título do
+  processo costuma ser só um resumo). Nas outras fases, ou quando o campo
+  não está preenchido, vale o título. Na primeira busca depois de atualizar
+  o programa, os processos já guardados são relidos, por isso ela pode
+  demorar mais;
 - *Cancelamento citado (conferir)*: o despacho que cita cancelamento e o
   trecho (veja *Processos cancelados*, acima);
 - *Secretaria*: o nome por extenso da secretaria que emitiu o processo
@@ -203,6 +209,20 @@ rápida).
 O programa lembra o que foi digitado para as próximas vezes (e `-90` continua
 contando a partir do dia em que você executar). O botão **Padrão** limpa os
 dois campos.
+
+**Processos cancelados.** Fica de fora da lista o processo cujo último
+despacho (ou, sem despacho, o texto de abertura) cita cancelamento
+("cancelar", "cancelado", "cancelamento"…), a não ser que haja uma negação
+logo antes ("não há cancelamento", "sem cancelamento"). O despacho que o
+próprio 1Doc cancelou e o aviso desse cancelamento ("Proc. Administrativo
+… cancelado por…") não contam como último despacho, porque falam do
+despacho, não do processo. Os processos tirados por esse motivo vão para a
+aba *Cancelados (conferir)* da planilha, com o trecho que cita o
+cancelamento. Vale conferir: uma frase como "cancelar a requisição anterior
+e seguir com esta" também tira o processo da lista.
+
+Se não houver nenhum processo faltante nem cancelado, nenhuma planilha é
+gerada; o quadro *Mensagens* avisa.
 
 ### Aba Verificar planilha
 

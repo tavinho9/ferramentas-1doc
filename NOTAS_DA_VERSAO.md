@@ -1,15 +1,63 @@
-## Ferramentas 1Doc 1.1.0
+## Ferramentas 1Doc 1.2.0
 
-**O login não baixa mais nada da internet.** O programa passa a usar o Chrome
-(ou o Edge) que já está instalado, sem o "driver" que antes era baixado na
-primeira vez. Em redes que bloqueavam esse download, o login volta a
-funcionar.
+Esta versão reúne as melhorias publicadas desde a 1.1.0. A maior parte é na
+aba **Busca**.
 
-Para você, nada muda: o navegador abre no 1Doc, você entra do jeito de
-sempre e o programa só espera. A sessão já guardada continua valendo, sem
-precisar entrar de novo.
+### Busca
 
-**Instalação:** baixe o `Ferramentas1Doc-Setup-1.1.0.exe` abaixo e execute
+**Novo processo achado também pelas citações.** O filtro *Emitiu novo
+processo* passa a reconhecer o processo seguinte da licitação mesmo quando
+ele não foi emitido pelo caminho normal do 1Doc: por exemplo, a Abertura
+criada à parte que só cita o número da Fase Preparatória, ou o despacho que
+avisa em que processo a demanda continuou. A coluna *Vínculo* diz como o
+novo processo foi encontrado, e a coluna *Citação* diz de onde veio a
+citação. Confira primeiro as que vieram só do número digitado.
+
+**Novos campos e colunas.**
+
+- *Emitiu novo processo* (Sim/Não), com o período de emissão do novo
+  processo.
+- **Não repetir processos que já aparecem como processo de origem**: tira do
+  resultado a fase anterior da licitação que já deu origem ao processo
+  seguinte, mesmo quando esse processo seguinte ficou de fora por outro
+  filtro. Os números omitidos aparecem na aba *Parâmetros*.
+- **Processos que citam cancelamento**: a coluna *Cancelamento citado
+  (conferir)* mostra o despacho e o trecho. Marque **Tirar os que citam
+  cancelamento no último despacho** para tirá-los da planilha.
+- Coluna *Secretaria*, com o nome por extenso da secretaria que emitiu o
+  processo.
+- Coluna *Objeto*: na Abertura, passa a trazer a *Descrição do objeto* do
+  formulário, e não só o título do processo.
+- Aba *Novos processos*, com cada novo processo encontrado e o link para
+  abri-lo.
+- Clicar nas células *Processo de origem*, *Processos derivados*, *Novos
+  processos (vínculo)* e *Menções* abre o processo no 1Doc.
+
+### Busca, Faltantes e Verificar planilha
+
+- Nova coluna *Menções*, com todos os processos citados no texto de abertura
+  e nos despachos. Clicar na célula abre o primeiro da lista.
+- A menção a uma pessoa (o @ do despacho) não é mais confundida com a
+  citação de um processo.
+- O número de processo que o editor do 1Doc partia com a formatação passa a
+  ser lido inteiro.
+- Números de pregão, edital e processo licitatório não são mais confundidos
+  com números de processo do 1Doc.
+- Despachos com formatação diferente no 1Doc deixavam de ser lidos e agora
+  entram na procura por citações.
+
+### Faltantes na planilha
+
+- O aviso que o 1Doc publica quando um despacho é cancelado ("… cancelado
+  por…") não faz mais o processo parecer cancelado.
+
+### Primeira execução
+
+Na primeira busca depois de atualizar, os processos já guardados são relidos
+para trazer as informações novas. Ela pode demorar mais que o normal; as
+seguintes voltam ao tempo de sempre.
+
+**Instalação:** baixe o `Ferramentas1Doc-Setup-1.2.0.exe` abaixo e execute
 por cima da versão anterior. Não precisa ser administrador. Se o Windows
 avisar "O Windows protegeu o computador", clique em *Mais informações →
 Executar assim mesmo*.
