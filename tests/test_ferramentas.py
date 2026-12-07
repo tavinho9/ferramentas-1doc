@@ -10,6 +10,7 @@ import os
 from datetime import date, datetime, time, timedelta
 
 import pytest
+import requests
 from openpyxl import Workbook, load_workbook
 
 import fake1doc
@@ -398,7 +399,8 @@ def test_verificar_planilha(dados, cred, monkeypatch):
     # só P1 chegou à Pesquisa de Mercado; colunas novas no fim
     assert [l[0] for l in linhas[1:]] == ["31.632/2026"]
     assert linhas[0][5:] == ["Etapa atual (1Doc)", "Processo pai", "Processo filho", "Menções",
-                             "Objeto (abertura)", "Observação"]
+                             "Objeto (abertura)", "Cancelamento citado (conferir)",
+                             "Repetição (conferir)", "Observação"]
     assert linhas[1][5] == "Pesquisa de Mercado"
     assert linhas[1][6] == "28.000/2026"
     # menções do despacho, mesmo sem saber se são pai ou filho; a origem do cabeçalho sai marcada
@@ -426,6 +428,246 @@ def test_verificar_planilha_mencao_antes_do_link(dados, cred, monkeypatch):
     ws = load_workbook(verificar_planilha.executar(planilha, "Acompanhamento", cred)).active
     assert ws["I2"].value == "link 5476D715A5…, 30.161/2026 (número no texto)"
     assert "hash=5476D715A594730A44C82DCD" in ws["I2"].hyperlink.target
+
+
+# ---- Verificar: processo novo pelo índice das caixas, continuação, repetição e cancelamento ----
+FP = "Fase Preparatória de Procedimento Licitatório"
+ETAPAS_FP = [("Elaboração de ETP", "Esta aqui 1 dia", True), ("Etapa Final", "", False)]
+ETAPAS_PESQUISA = fake1doc.PROCESSOS["AAAA1111BBBB2222CCCC"]["etapas"]
+ETAPAS_ANTES = fake1doc.PROCESSOS["DDDD3333EEEE4444FFFF"]["etapas"]
+ONTEM = datetime.combine(date.today() - timedelta(days=1), time(9))
+HOJE_10 = datetime.combine(date.today(), time(10))
+
+
+def _processo(monkeypatch, h, numero, **k):
+    """Processo a mais no fake, achável também pelo número (Localizar)."""
+    base = {"numero": numero, "objeto": f"objeto {numero}", "prioridade": "Alta", "etapas": ETAPAS_PESQUISA}
+    monkeypatch.setitem(fake1doc.PROCESSOS, h, {**base, **k})
+    monkeypatch.setitem(fake1doc.POR_NUMERO, numero.replace(".", ""), h)
+
+
+def _preparar_verificar(dados, monkeypatch):
+    from ferramentas1doc import verificar_planilha
+    monkeypatch.setattr(verificar_planilha, "PAUSA_REQ", 0)
+    monkeypatch.setattr(verificar_planilha, "ARQ_CACHE",
+                        os.path.join(str(dados["dados"]), "hash_cache_1doc.json"))
+    return verificar_planilha, fake1doc.instalar(monkeypatch)
+
+
+def _coluna(ws, titulo, numero):
+    col = next(c.column for c in ws[1] if c.value == titulo)
+    return ws.cell(_linha_de(ws, numero), col).value
+
+
+def test_verificar_novo_processo_que_cita_este(dados, cred, monkeypatch):
+    """A Abertura criada à parte só cita a Fase Preparatória (sem origem no cabeçalho)."""
+    _processo(monkeypatch, "FF00000000000000AAAA", "28.133/2026", assunto=FP, etapas=ETAPAS_FP, emissao_dt=ONTEM)
+    _processo(monkeypatch, "AB00000000000000BBBB", "39.144/2026", emissao_dt=HOJE_10,
+              despacho="Abertura referente ao processo nº 28.133/2026.")
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    ws = load_workbook(vp.executar(_planilha(dados["dados"] / "a.xlsx", ["28.133/2026"]), None, cred)).active
+    assert _coluna(ws, "Processo filho", "28.133/2026") == "39.144/2026"
+    assert "(cita este)" in _coluna(ws, "Observação", "28.133/2026")
+    assert os.path.isfile(os.path.join(str(dados["dados"]), "1doc_cache.json"))   # cache da Busca
+
+
+def test_verificar_citacao_de_processo_antigo_nao_vale(dados, cred, monkeypatch):
+    """A Fase Preparatória cita uma Abertura emitida antes dela: é referência, não o novo processo."""
+    _processo(monkeypatch, "FF00000000000000AAAA", "28.133/2026", assunto=FP, etapas=ETAPAS_FP, emissao_dt=HOJE_10,
+              despacho="Usar como modelo o processo nº 31.632/2026.")
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    assert vp.executar(_planilha(dados["dados"] / "a.xlsx", ["28.133/2026"]), None, cred) is None
+
+
+def test_verificar_origem_vale_mais_que_citacao(dados, cred, monkeypatch):
+    _processo(monkeypatch, "FF00000000000000AAAA", "28.133/2026", assunto=FP, etapas=ETAPAS_FP, emissao_dt=ONTEM,
+              despacho="Segue o processo nº 39.500/2026.")
+    _processo(monkeypatch, "AB00000000000000BBBB", "39.144/2026", etapas=ETAPAS_ANTES, emissao_dt=HOJE_10,
+              pai=("28.133/2026", "FF00000000000000AAAA"))
+    _processo(monkeypatch, "AB00000000000000CCCC", "39.500/2026", emissao_dt=HOJE_10, caixa=None)
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    ws = load_workbook(vp.executar(_planilha(dados["dados"] / "a.xlsx", ["28.133/2026"]), None, cred)).active
+    assert _coluna(ws, "Processo filho", "28.133/2026") == "39.144/2026"
+    assert _coluna(ws, "Etapa atual (1Doc)", "28.133/2026") == "Validação de Requisição"
+
+
+def test_verificar_indice_falha_continua(dados, cred, monkeypatch, capsys):
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    from ferramentas1doc import busca
+
+    def caiu(*a, **k):
+        raise requests.ConnectionError("caiu")
+    monkeypatch.setattr(busca, "listar", caiu)
+    destino = vp.executar(_planilha(dados["dados"] / "a.xlsx", ["31.632/2026"]), None, cred)
+    assert destino and "⚠ índice das caixas incompleto" in capsys.readouterr().out
+
+
+def test_verificar_abertura_que_continuou_em_outra(dados, cred, monkeypatch):
+    _processo(monkeypatch, "AB00000000000000AAAA", "31.800/2026", etapas=ETAPAS_ANTES, emissao_dt=ONTEM,
+              despacho="A demanda continuou no processo nº 41.000/2026.")
+    _processo(monkeypatch, "AB00000000000000DDDD", "41.000/2026", emissao_dt=HOJE_10)
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    ws = load_workbook(vp.executar(_planilha(dados["dados"] / "a.xlsx", ["31.800/2026"]), None, cred)).active
+    assert _coluna(ws, "Processo filho", "31.800/2026") == "41.000/2026"
+    assert _coluna(ws, "Etapa atual (1Doc)", "31.800/2026") == "Pesquisa de Mercado"
+    obs = _coluna(ws, "Observação", "31.800/2026")
+    assert obs.startswith("Continuou em 41.000/2026 (citado neste)") and "etapa própria: Validação" in obs
+
+
+def test_verificar_continuacao_pela_citacao_do_novo(dados, cred, monkeypatch):
+    _processo(monkeypatch, "AB00000000000000AAAA", "31.800/2026", etapas=ETAPAS_ANTES, emissao_dt=ONTEM)
+    _processo(monkeypatch, "AB00000000000000DDDD", "41.000/2026", emissao_dt=HOJE_10,
+              despacho="Substitui o processo nº 31.800/2026.")
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    ws = load_workbook(vp.executar(_planilha(dados["dados"] / "a.xlsx", ["31.800/2026"]), None, cred)).active
+    assert "(cita este)" in _coluna(ws, "Observação", "31.800/2026")
+
+
+def test_verificar_abertura_que_cita_o_pai_nao_muda(dados, cred, monkeypatch):
+    """Cita a própria Fase Preparatória e uma Abertura de outra demanda: nenhuma é continuação."""
+    _processo(monkeypatch, "FF00000000000000AAAA", "28.133/2026", assunto=FP, etapas=ETAPAS_FP, emissao_dt=ONTEM)
+    _processo(monkeypatch, "FF00000000000000EEEE", "27.000/2026", assunto=FP, etapas=ETAPAS_FP, emissao_dt=ONTEM)
+    _processo(monkeypatch, "AB00000000000000AAAA", "31.800/2026", etapas=ETAPAS_ANTES, emissao_dt=ONTEM,
+              pai=("28.133/2026", "FF00000000000000AAAA"),
+              despacho="Origem: processo nº 28.133/2026. Ver o processo nº 41.000/2026.")
+    _processo(monkeypatch, "AB00000000000000DDDD", "41.000/2026", emissao_dt=HOJE_10,
+              pai=("27.000/2026", "FF00000000000000EEEE"))
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    assert vp.executar(_planilha(dados["dados"] / "a.xlsx", ["31.800/2026"]), None, cred) is None
+
+
+def test_verificar_novo_processo_que_continuou_em_outra_abertura(dados, cred, monkeypatch):
+    """A Abertura emitida da Fase Preparatória foi substituída por outra: a linha da Fase
+    Preparatória segue a última."""
+    _processo(monkeypatch, "FF00000000000000AAAA", "28.133/2026", assunto=FP, etapas=ETAPAS_FP, emissao_dt=ONTEM)
+    _processo(monkeypatch, "AB00000000000000BBBB", "39.144/2026", etapas=ETAPAS_ANTES, emissao_dt=ONTEM,
+              pai=("28.133/2026", "FF00000000000000AAAA"))
+    _processo(monkeypatch, "AB00000000000000DDDD", "41.000/2026", emissao_dt=HOJE_10,
+              despacho="Substitui o processo nº 39.144/2026.")
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    ws = load_workbook(vp.executar(_planilha(dados["dados"] / "a.xlsx", ["28.133/2026"]), None, cred)).active
+    assert _coluna(ws, "Processo filho", "28.133/2026") == "39.144/2026 → 41.000/2026"
+    assert _coluna(ws, "Etapa atual (1Doc)", "28.133/2026") == "Pesquisa de Mercado"
+    assert "41.000/2026 continua 39.144/2026 (cita este)" in _coluna(ws, "Observação", "28.133/2026")
+
+
+def test_verificar_possivel_duplicidade(dados, cred, monkeypatch):
+    _processo(monkeypatch, "FF00000000000000AAAA", "28.133/2026", assunto=FP, etapas=ETAPAS_FP, emissao_dt=ONTEM)
+    for h, n in (("AB00000000000000AAAA", "31.800/2026"), ("AB00000000000000DDDD", "41.000/2026")):
+        _processo(monkeypatch, h, n, emissao_dt=HOJE_10, pai=("28.133/2026", "FF00000000000000AAAA"))
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    ws = load_workbook(vp.executar(_planilha(dados["dados"] / "a.xlsx", ["31.800/2026"]), None, cred)).active
+    assert _coluna(ws, "Repetição (conferir)", "31.800/2026") == \
+        "possível duplicidade: 41.000/2026 também é Abertura de 28.133/2026"
+
+
+def test_verificar_repeticao_e_sem_repetir(dados, cred, monkeypatch, capsys):
+    _processo(monkeypatch, "FF00000000000000AAAA", "28.133/2026", assunto=FP, etapas=ETAPAS_FP, emissao_dt=ONTEM)
+    _processo(monkeypatch, "AB00000000000000BBBB", "39.144/2026", emissao_dt=HOJE_10,
+              pai=("28.133/2026", "FF00000000000000AAAA"))
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    planilha = _planilha(dados["dados"] / "a.xlsx", ["28.133/2026", "39.144/2026", "39.144/2026"])
+    linhas = _valores(vp.executar(planilha, None, cred))
+    rep = {(l[0], i): l[11] for i, l in enumerate(linhas[1:], 2)}
+    assert rep[("28.133/2026", 2)] == "processo seguinte 39.144/2026 na linha 3, 4"
+    assert rep[("39.144/2026", 3)] == "mesmo número na linha 4; processo anterior 28.133/2026 na linha 2"
+    capsys.readouterr()
+    linhas = _valores(vp.executar(planilha, None, cred, sem_repetir=True))
+    assert [l[0] for l in linhas[1:]] == ["39.144/2026"]
+    saida = capsys.readouterr().out
+    assert "Tirados da planilha" in saida and "28.133/2026 (linha 2)" in saida and "39.144/2026 (linha 4)" in saida
+
+
+def test_verificar_cancelamento_e_sem_cancelados(dados, cred, monkeypatch):
+    monkeypatch.setitem(fake1doc.PROCESSOS["AAAA1111BBBB2222CCCC"], "despacho",
+                        "Solicito o cancelamento deste processo.")
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    planilha = _planilha(dados["dados"] / "a.xlsx", ["31.632/2026"])
+    ws = load_workbook(vp.executar(planilha, None, cred)).active
+    assert _coluna(ws, "Cancelamento citado (conferir)", "31.632/2026").startswith("Despacho 1: ")
+    assert vp.executar(planilha, None, cred, sem_cancelados=True) is None
+
+
+def test_verificar_saida_anterior_refaz_colunas(dados, cred, monkeypatch):
+    """Planilha de entrada = saída anterior: as colunas geradas (inclusive as novas) saem e voltam uma vez."""
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    primeira = vp.executar(_planilha(dados["dados"] / "a.xlsx", ["31.632/2026"]), None, cred)
+    cab = _valores(vp.executar(primeira, None, cred))[0]
+    assert cab.count("Repetição (conferir)") == 1 and cab.count("Cancelamento citado (conferir)") == 1
+
+
+def test_verificar_sem_repetir_nao_tira_quando_o_seguinte_fica_fora(dados, cred, monkeypatch):
+    """A Fase Preparatória entra pelo processo novo (ainda antes da Pesquisa de Mercado); a linha
+    do processo novo não entra. Não repetir não pode tirar as duas: a demanda sumiria."""
+    _processo(monkeypatch, "FF00000000000000AAAA", "28.133/2026", assunto=FP, etapas=ETAPAS_FP, emissao_dt=ONTEM)
+    _processo(monkeypatch, "AB00000000000000BBBB", "39.144/2026", etapas=ETAPAS_ANTES, emissao_dt=HOJE_10,
+              pai=("28.133/2026", "FF00000000000000AAAA"))
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    planilha = _planilha(dados["dados"] / "a.xlsx", ["28.133/2026", "39.144/2026"])
+    linhas = _valores(vp.executar(planilha, None, cred, sem_repetir=True))
+    assert [l[0] for l in linhas[1:]] == ["28.133/2026"]
+    assert linhas[1][11] is None
+
+
+def test_verificar_repeticao_cita_as_linhas_da_planilha_gerada(dados, cred, monkeypatch):
+    """A linha que não chegou sai da planilha gerada: as linhas citadas são as da planilha gerada."""
+    _processo(monkeypatch, "FF00000000000000AAAA", "28.133/2026", assunto=FP, etapas=ETAPAS_FP, emissao_dt=ONTEM)
+    _processo(monkeypatch, "AB00000000000000BBBB", "39.144/2026", emissao_dt=HOJE_10,
+              pai=("28.133/2026", "FF00000000000000AAAA"))
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    planilha = _planilha(dados["dados"] / "a.xlsx", ["31.700/2026", "28.133/2026", "39.144/2026"])
+    linhas = _valores(vp.executar(planilha, None, cred))
+    assert [(l[0], l[11]) for l in linhas[1:]] == [
+        ("28.133/2026", "processo seguinte 39.144/2026 na linha 3"),
+        ("39.144/2026", "processo anterior 28.133/2026 na linha 2")]
+
+
+def test_verificar_continuacao_antes_da_pesquisa_nao_entra(dados, cred, monkeypatch):
+    """Abertura antes da Pesquisa de Mercado que continuou em outra também antes: fica fora,
+    como ficaria sem a continuação."""
+    _processo(monkeypatch, "AB00000000000000AAAA", "31.800/2026", etapas=ETAPAS_ANTES, emissao_dt=ONTEM)
+    _processo(monkeypatch, "AB00000000000000DDDD", "41.000/2026", etapas=ETAPAS_ANTES, emissao_dt=HOJE_10,
+              despacho="Substitui o processo nº 31.800/2026.")
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    assert vp.executar(_planilha(dados["dados"] / "a.xlsx", ["31.800/2026"]), None, cred) is None
+
+
+def test_verificar_abertura_que_chegou_e_continuou_antes_fica_na_planilha(dados, cred, monkeypatch):
+    """A Abertura que já chegou à Pesquisa de Mercado e continuou numa ainda antes: a linha não some,
+    a etapa é a da continuação e a Observação traz a própria."""
+    _processo(monkeypatch, "AB00000000000000AAAA", "31.800/2026", emissao_dt=ONTEM)
+    _processo(monkeypatch, "AB00000000000000DDDD", "41.000/2026", etapas=ETAPAS_ANTES, emissao_dt=HOJE_10,
+              despacho="Substitui o processo nº 31.800/2026.")
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    ws = load_workbook(vp.executar(_planilha(dados["dados"] / "a.xlsx", ["31.800/2026"]), None, cred)).active
+    assert _coluna(ws, "Etapa atual (1Doc)", "31.800/2026") == "Validação de Requisição"
+    assert "etapa própria: Pesquisa de Mercado" in _coluna(ws, "Observação", "31.800/2026")
+
+
+def test_verificar_continuacao_nao_abre_memorando_nem_a_origem(dados, cred, monkeypatch):
+    """Na procura da continuação, a menção a memorando (ou ofício, parecer…) e a menção à própria
+    origem não são candidatas: a página delas não é baixada."""
+    memorando = "ABCDEF0123456789ABCD"
+    _processo(monkeypatch, "FF00000000000000AAAA", "28.133/2026", assunto=FP, etapas=ETAPAS_FP, emissao_dt=ONTEM)
+    _processo(monkeypatch, "AB00000000000000AAAA", "31.800/2026", emissao_dt=ONTEM,
+              pai=("28.133/2026", "FF00000000000000AAAA"),
+              despacho='Ver <a class="mention label mention_2" data-mention="2" '
+                       'href="./?pg=doc/ver&amp;hash=FF00000000000000AAAA&amp;origem=mention">'
+                       'Proc. Administrativo 28.133/2026 - Fase</a> e <a class="mention label mention_2" '
+                       f'data-mention="2" href="./?pg=doc/ver&amp;hash={memorando}&amp;origem=mention">'
+                       'Memorando 12/2026 - Pedido</a>.')
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    from ferramentas1doc import busca
+    def sem_rede(*a, **k):
+        raise requests.ConnectionError("sem rede")
+    monkeypatch.setattr(busca, "listar", sem_rede)          # índice vazio: nada é pré-conferido
+    baixados, baixar = [], vp.baixar
+    def contar(sessao, url, *a, **k):
+        baixados.append(url)
+        return baixar(sessao, url, *a, **k)
+    monkeypatch.setattr(vp, "baixar", contar)
+    assert vp.executar(_planilha(dados["dados"] / "a.xlsx", ["31.800/2026"]), None, cred)
+    assert not [u for u in baixados if memorando in u or "FF00000000000000AAAA" in u]
 
 
 def test_planilha_inexistente(dados, cred):

@@ -642,3 +642,19 @@ def test_com_janela_secundaria_aberta_o_programa_minimiza_e_volta(janela, qual, 
             d.destroy()
             _processar(j)
 
+
+def test_verificar_opcoes_vao_para_a_execucao(janela, dados, cred, monkeypatch):
+    from openpyxl import Workbook
+    from ferramentas1doc import verificar_planilha
+    planilha = str(dados["dados"] / "acomp.xlsx")
+    Workbook().save(planilha)
+    chamadas = []
+    monkeypatch.setattr(verificar_planilha, "executar", lambda *a, **k: chamadas.append(k))
+    aba = janela.abas[3]
+    aba.planilha.set(planilha)
+    aba.tarefa()[1](cred)
+    aba.sem_repetir.set(True)
+    aba.sem_cancelados.set(True)
+    aba.tarefa()[1](cred)
+    assert [(c["sem_repetir"], c["sem_cancelados"]) for c in chamadas] == [(False, False), (True, True)]
+

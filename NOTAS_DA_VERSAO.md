@@ -1,3 +1,34 @@
+## Próxima versão
+
+### Verificar planilha
+
+**Mesma demanda repetida.** A nova coluna *Repetição (conferir)* avisa
+quando a mesma demanda está mais de uma vez na planilha: o mesmo número em
+duas linhas, ou o processo e o seguinte dele (a Fase Preparatória e a
+Abertura emitida dela). Também avisa a *possível duplicidade*: outra
+Abertura com a mesma Fase Preparatória. Marque **Não repetir a mesma
+demanda** para tirar a linha cujo processo seguinte também está na
+planilha e as repetições do mesmo número.
+
+**Processo novo também pela citação.** O processo novo da Elaboração ou da
+Fase Preparatória passa a ser achado também quando ele cita este processo
+(*cita este*), além da origem registrada no 1Doc e de este processo citar
+o novo. A citação só vale para um processo emitido depois e mais adiante
+na licitação, e a origem registrada vale mais que a citação.
+
+**Abertura que continuou em outra.** Se a Abertura da planilha continuou
+em outra Abertura (substituída por outra que cita o número dela, por
+exemplo), a linha segue a nova: ela aparece em *Processo filho*, a etapa
+dela decide, e a *Observação* explica.
+
+**Cancelamento.** A nova coluna *Cancelamento citado (conferir)* mostra o
+despacho e o trecho quando o último despacho cita cancelamento. Marque
+**Tirar os que citam cancelamento no último despacho** para tirá-los.
+
+Por padrão nenhuma linha é tirada: as duas caixas vêm desmarcadas. A
+primeira execução demora mais, porque a aba passa a ler as caixas do setor
+como a Busca.
+
 ## Ferramentas 1Doc 1.2.0
 
 Esta versão reúne as melhorias publicadas desde a 1.1.0. A maior parte é na
