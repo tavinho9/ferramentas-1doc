@@ -556,3 +556,102 @@ def test_secretaria_emissora_escolhe_o_badge_do_setor_de_origem_e_usa_sigla_sem_
     sem_title = '<input id="id_setor_origem" value="40"><span class="badge" data-id_setor="40">SE-DAF</span>'
     assert busca.secretaria_emissora(BeautifulSoup(sem_title, "html.parser")) == "Secretaria de Educação"
     assert busca.secretaria_emissora(BeautifulSoup("<p>nada</p>", "html.parser")) == ""
+
+
+# ---- Verificar: continuação, ordem dos candidatos, cancelamento e repetição na planilha ----
+vp = verificar_planilha
+
+A = {"numero": "31.700/2026", "tipo_doc": "Proc. Administrativo", "pai": "28.133/2026",
+     "emissao": "2026-11-05T09:15:00", "quadro": "Abertura de Procedimento Licitatório", "tipo": ""}
+
+
+def _ab(**k):
+    return {**A, "numero": "41.000/2026", "pai": "", "emissao": "2026-11-20T10:00:00", **k}
+
+
+def test_aceita_continuacao():
+    assert vp.aceita_continuacao(A, _ab())
+    assert vp.aceita_continuacao(A, _ab(pai="31.700/2026"))          # emitida de A
+    assert vp.aceita_continuacao(A, _ab(pai="28.133/2026"))          # mesma Fase Preparatória
+    assert not vp.aceita_continuacao(A, _ab(pai="27.000/2026"))      # outra demanda
+    assert not vp.aceita_continuacao(A, _ab(emissao="2026-11-01T08:00:00"))
+    assert not vp.aceita_continuacao(A, _ab(quadro="Fase Preparatória de Procedimento Licitatório"))
+    assert not vp.aceita_continuacao(A, _ab(tipo_doc="Memorando"))
+    assert not vp.aceita_continuacao(A, _ab(numero="31.700/2026"))
+    assert vp.aceita_continuacao(A, _ab(emissao=""))                 # sem data: não barra
+
+
+def _n(numero, veredito, vinculo="origem no 1Doc", cancelamento=None, via=None, continua=None):
+    return {"numero": numero, "veredito": veredito, "vinculo": vinculo, "via": via,
+            "continua": continua, "cancelamento": cancelamento or {}}
+
+
+def test_chave_candidato_origem_antes_de_citacao_e_cancelado_por_ultimo():
+    cit = _n("39.000/2026", vp.SIM, "citado neste")
+    ori = _n("39.144/2026", vp.NAO)
+    can = _n("39.200/2026", vp.SIM, cancelamento={"onde": "Despacho 2", "trecho": "cancelado"})
+    assert [a["numero"] for a in sorted([can, cit, ori], key=vp.chave_candidato)] == \
+        ["39.144/2026", "39.000/2026", "39.200/2026"]
+
+
+def test_decisivo_e_cadeia_seguem_continuacao():
+    c = _n("41.000/2026", vp.SIM, "cita este")
+    b = _n("39.144/2026", vp.NAO, continua=c)
+    fp = _n("37.923/2026", vp.NAO, via=b)
+    assert vp.decisivo(fp) is c
+    assert vp.cadeia(fp) == "37.923/2026 → 39.144/2026 → 41.000/2026"
+    assert vp.cadeia(b) == "39.144/2026 → 41.000/2026"
+
+
+def test_texto_cancelamento_e_cancelada():
+    canc = {"onde": "Despacho 3", "trecho": "solicito o cancelamento"}
+    r = {"cancelamento": canc, "novo": None}
+    assert vp.texto_cancelamento(r) == "Despacho 3: solicito o cancelamento" and vp.cancelada(r)
+    r = {"cancelamento": canc, "novo": _n("41.000/2026", vp.SIM)}       # continuou: decide o novo
+    assert not vp.cancelada(r)
+    r = {"cancelamento": {}, "novo": _n("41.000/2026", vp.SIM, cancelamento=canc)}
+    assert vp.texto_cancelamento(r) == "41.000/2026 — Despacho 3: solicito o cancelamento"
+    assert vp.cancelada(r)
+
+
+def _linha(numero, linha, pai=None, novos=(), cancelamento=None):
+    return {"numero": numero, "linha": linha, "pai": {"numero": pai} if pai else None, "filhos": [],
+            "novos": list(novos), "cadeia": "", "novo": None, "cancelamento": cancelamento or {},
+            "duplicidade": []}
+
+
+def test_marcar_repeticoes():
+    fp = _linha("28.133/2026", 2, novos=["39.144/2026"])
+    ab = _linha("39.144/2026", 3, pai="28.133/2026")
+    r1, r2 = _linha("31.632/2026", 4), _linha("31.632/2026", 5)
+    vp.marcar_repeticoes([fp, ab, r1, r2])
+    assert fp["repeticao"] == ["processo seguinte 39.144/2026 na linha 3"]
+    assert ab["repeticao"] == ["processo anterior 28.133/2026 na linha 2"]
+    assert r1["repeticao"] == ["mesmo número na linha 5"] and r2["repeticao"] == ["mesmo número na linha 4"]
+    assert (fp["repetida"], ab["repetida"], r1["repetida"], r2["repetida"]) == \
+        ("processo seguinte 39.144/2026 na linha 3", "", "", "repete a linha 4")
+
+
+def test_marcar_repeticoes_seguinte_cancelado_nao_tira():
+    fp = _linha("28.133/2026", 2, novos=["39.144/2026"])
+    ab = _linha("39.144/2026", 3, pai="28.133/2026", cancelamento={"onde": "D1", "trecho": "cancelado"})
+    vp.marcar_repeticoes([fp, ab])
+    assert fp["repeticao"] == ["processo seguinte 39.144/2026 na linha 3"] and fp["repetida"] == ""
+
+
+def test_marcar_repeticoes_apontando_um_para_o_outro_nao_tira_nenhum():
+    a = _linha("31.000/2026", 2, novos=["32.000/2026"])
+    b = _linha("32.000/2026", 3, novos=["31.000/2026"])
+    vp.marcar_repeticoes([a, b])
+    assert a["repetida"] == "" and b["repetida"] == ""
+
+
+def test_aplicar_opcoes():
+    fp = _linha("28.133/2026", 2, novos=["39.144/2026"])
+    ab = _linha("39.144/2026", 3, pai="28.133/2026",
+                cancelamento={"onde": "D1", "trecho": "cancelado"})
+    vp.marcar_repeticoes([fp, ab])
+    assert vp.aplicar_opcoes([fp, ab], sem_repetir=True, sem_cancelados=False) == []  # seguinte cancelado
+    assert vp.aplicar_opcoes([fp, ab], sem_repetir=False, sem_cancelados=True) == [
+        "39.144/2026 (linha 3): cita cancelamento (D1)"]
+    assert ab["omitido"] and not fp.get("omitido")

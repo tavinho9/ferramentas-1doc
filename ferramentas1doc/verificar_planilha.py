@@ -1014,13 +1014,69 @@ def efetivo(a):
     return melhor
 
 
-def cadeia_ate(a, alvo):
-    """'28.133/2026 → 31.002/2026 → 39.144/2026' de a até alvo."""
-    nums, atual = [a["numero"]], a
-    while atual is not alvo and atual.get("via"):
-        atual = atual["via"]
+def _fim_continuacao(n):
+    """O processo em que `n` continuou por último (ver buscar_continuacao); o próprio
+    `n` se ele não continuou em outro."""
+    vistos = {id(n)}
+    while n.get("continua") and id(n["continua"]) not in vistos:
+        n = n["continua"]
+        vistos.add(id(n))
+    return n
+
+
+def decisivo(a):
+    """O processo que decide a linha pela cadeia a → via → via…: cada nível vale
+    pelo processo em que ele continuou (continua → continua…), e entre os níveis
+    fica o mais adiantado, como em efetivo (empate: o mais próximo)."""
+    melhor, atual = _fim_continuacao(a), a.get("via")
+    while atual:
+        fim = _fim_continuacao(atual)
+        if _ORDEM[fim["veredito"]] < _ORDEM[melhor["veredito"]]:
+            melhor = fim
+        atual = atual.get("via")
+    return melhor
+
+
+def cadeia(a):
+    """'37.923/2026 → 39.144/2026 → 41.000/2026': de `a` até decisivo(a), descendo
+    pelos níveis (via) e depois pelas continuações (continua)."""
+    alvo, nums, atual = decisivo(a), [], a
+    while atual is not None:
+        nums.append(atual["numero"])
+        if _fim_continuacao(atual) is alvo:
+            break
+        atual = atual.get("via")
+    while atual is not None and atual is not alvo and atual.get("continua"):
+        atual = atual["continua"]
         nums.append(atual["numero"])
     return " → ".join(nums)
+
+
+def chave_candidato(a):
+    """Ordem dos candidatos a processo novo ou continuação: o não cancelado antes do
+    cancelado, a origem registrada no 1Doc antes da citação e, depois, o mais
+    adiantado. Cancelamento e etapa são os do processo que decide (decisivo)."""
+    d = decisivo(a)
+    return bool(d.get("cancelamento")), a.get("vinculo") != "origem no 1Doc", _ORDEM[d["veredito"]]
+
+
+def aceita_continuacao(det, outro):
+    """A Abertura `outro` é continuação da Abertura `det` (dicts de busca.parse_detalhe)?
+    Precisa ser Proc. Administrativo de Abertura de Procedimento Licitatório, com outro
+    número, não emitido antes de `det` (só se compara quando as duas datas existem) e sem
+    outra origem: nenhuma, `det` ou a mesma origem de `det` (a mesma Fase Preparatória).
+    O vínculo (origem, citação num sentido ou no outro) é conferido por quem chama."""
+    n = busca.norm_numero(det.get("numero") or "")
+    n_outro = busca.norm_numero(outro.get("numero") or "")
+    if not n_outro or n_outro == n or not busca.eh_processo(outro.get("tipo_doc") or ""):
+        return False
+    if busca.familia_det(outro) != 2:
+        return False
+    em, em_outro = busca.de_iso(det.get("emissao")), busca.de_iso(outro.get("emissao"))
+    if em and em_outro and em_outro < em:
+        return False
+    pai = busca.norm_numero(outro.get("pai") or "")
+    return not pai or pai in {n, busca.norm_numero(det.get("pai") or "")}
 
 
 def aplicar_novo_processo(ctx, res, html):
@@ -1035,10 +1091,10 @@ def aplicar_novo_processo(ctx, res, html):
         res["obs"] += " — nenhum novo processo emitido encontrado"
         return
     principal = novos[0]
-    alvo = efetivo(principal)
+    alvo = decisivo(principal)
     res["novo"] = alvo
-    cadeia = cadeia_ate(principal, alvo)
-    res["cadeia"] = cadeia
+    cad = cadeia(principal)
+    res["cadeia"] = cad
     # objeto do processo de abertura da cadeia (o decisivo, se for de
     # abertura; senão o primeiro de abertura descendo a partir do filho)
     ab = alvo if alvo.get("abertura") else None
@@ -1049,7 +1105,7 @@ def aplicar_novo_processo(ctx, res, html):
     if ab and ab.get("objeto"):
         res["objeto_filho"] = ab["objeto"]
     outros = [n for n in res["novos"] if n != principal["numero"]]
-    obs = f"Novo processo {cadeia} ({principal['vinculo']}): {alvo['obs']}"
+    obs = f"Novo processo {cad} ({principal['vinculo']}): {alvo['obs']}"
     if outros:
         obs += f"; também emitido(s): {', '.join(outros)}"
     res.update(veredito=alvo["veredito"], etapa=alvo["etapa"], obs=obs)
@@ -1210,6 +1266,108 @@ def objeto_dos_filhos(ctx, res):
         if obj:
             objetos.append(obj if len(res["filhos"]) == 1 else f"{f['numero']}: {obj}")
     res["objeto_filho"] = "\n".join(objetos)
+
+
+# ============================================================
+# CANCELAMENTO E REPETIÇÃO NA PLANILHA
+# ============================================================
+#
+# Cancelamento: a regra da aba Faltantes (busca.cancelamento_citado), lida na
+# página da linha e na do processo que decide a linha (o novo processo ou a
+# continuação). A linha conta como cancelada pelo processo que a decide: a
+# Abertura cancelada que continuou em outra não conta.
+# Repetição: a mesma demanda pode estar na planilha mais de uma vez: o mesmo
+# número em duas linhas, ou o processo e o seguinte dele (a Fase Preparatória
+# e a Abertura emitida dela, a Abertura e a que a substituiu).
+
+def _texto_canc(c):
+    onde = c.get("onde") or "último despacho"
+    return f"{onde}: {c['trecho']}" if c.get("trecho") else onde
+
+
+def _cancelamento_decisivo(r):
+    """Cancelamento do processo que decide a linha: o novo processo, se houver; senão, o da linha."""
+    return ((r["novo"].get("cancelamento") if r.get("novo") else r.get("cancelamento")) or {})
+
+
+def cancelada(r):
+    return bool(_cancelamento_decisivo(r))
+
+
+def texto_cancelamento(r):
+    """Coluna 'Cancelamento citado (conferir)': o da própria linha e o do processo que a
+    decide, este com o número na frente."""
+    partes = []
+    if r.get("cancelamento"):
+        partes.append(_texto_canc(r["cancelamento"]))
+    novo = r.get("novo")
+    if novo and novo.get("cancelamento"):
+        partes.append(f"{novo['numero']} — {_texto_canc(novo['cancelamento'])}")
+    return "\n".join(partes)
+
+
+def _seguintes(r):
+    """Processos seguintes da linha: os de "É base de", os novos e os da cadeia até o
+    que decide a linha."""
+    nums = [f["numero"] for f in r.get("filhos") or [] if f.get("numero")]
+    nums += list(r.get("novos") or [])
+    nums += [x.strip() for x in (r.get("cadeia") or "").split("→") if x.strip()]
+    return [n for n in dict.fromkeys(nums) if n != r["numero"]]
+
+
+def marcar_repeticoes(resultados):
+    """Preenche, em cada linha, r["repeticao"] (as anotações da coluna 'Repetição
+    (conferir)') e r["repetida"] (o motivo para tirá-la com a opção de não repetir, ou
+    ""). Fica a 1ª linha de cada número; e sai a linha cujo processo seguinte também
+    está na planilha, a não ser que esse seguinte cite cancelamento ou aponte esta
+    linha como seguinte dele também."""
+    linhas, primeira = {}, {}
+    for r in sorted(resultados, key=lambda r: r["linha"]):
+        linhas.setdefault(r["numero"], []).append(r["linha"])
+        primeira.setdefault(r["numero"], r)
+    seg = {}
+    for r in resultados:
+        lista = seg.setdefault(r["numero"], [])
+        lista += [s for s in _seguintes(r) if s not in lista]
+    for r in resultados:                # a linha cujo pai é X é seguinte de X
+        pai = (r.get("pai") or {}).get("numero")
+        if pai and pai != r["numero"] and r["numero"] not in seg.setdefault(pai, []):
+            seg[pai].append(r["numero"])
+
+    def onde(n):
+        return ", ".join(str(l) for l in linhas[n])
+
+    for r in resultados:
+        n = r["numero"]
+        seguintes = [s for s in seg.get(n, []) if s in linhas]
+        anteriores = [q for q, ss in seg.items() if q != n and q in linhas and n in ss]
+        r["repeticao"] = ([f"mesmo número na linha {l}" for l in linhas[n] if l != r["linha"]]
+                          + [f"processo seguinte {s} na linha {onde(s)}" for s in seguintes]
+                          + [f"processo anterior {q} na linha {onde(q)}" for q in anteriores]
+                          + list(r.get("duplicidade") or []))
+        if primeira[n] is not r:
+            r["repetida"] = f"repete a linha {primeira[n]['linha']}"
+        else:
+            r["repetida"] = next((f"processo seguinte {s} na linha {onde(s)}" for s in seguintes
+                                  if not cancelada(primeira[s]) and n not in seg.get(s, [])), "")
+
+
+def aplicar_opcoes(resultados, sem_repetir, sem_cancelados):
+    """Marca r["omitido"] (motivo, ou "") pelas opções de tirar linhas e devolve
+    ['31.632/2026 (linha 5): repete a linha 4', …]. Depende de marcar_repeticoes."""
+    tirados = []
+    for r in resultados:
+        motivo = ""
+        if sem_repetir and r.get("repetida"):
+            motivo = r["repetida"]
+        elif sem_cancelados and cancelada(r):
+            c = _cancelamento_decisivo(r)
+            quem = f"processo seguinte {r['novo']['numero']} " if r.get("novo") else ""
+            motivo = f"{quem}cita cancelamento ({c.get('onde') or 'último despacho'})"
+        r["omitido"] = motivo
+        if motivo:
+            tirados.append(f"{r['numero']} (linha {r['linha']}): {motivo}")
+    return tirados
 
 
 # ============================================================
