@@ -501,6 +501,55 @@ def test_verificar_indice_falha_continua(dados, cred, monkeypatch, capsys):
     assert destino and "⚠ índice das caixas incompleto" in capsys.readouterr().out
 
 
+def test_verificar_abertura_que_continuou_em_outra(dados, cred, monkeypatch):
+    _processo(monkeypatch, "AB00000000000000AAAA", "31.800/2026", etapas=ETAPAS_ANTES, emissao_dt=ONTEM,
+              despacho="A demanda continuou no processo nº 41.000/2026.")
+    _processo(monkeypatch, "AB00000000000000DDDD", "41.000/2026", emissao_dt=HOJE_10)
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    ws = load_workbook(vp.executar(_planilha(dados["dados"] / "a.xlsx", ["31.800/2026"]), None, cred)).active
+    assert _coluna(ws, "Processo filho", "31.800/2026") == "41.000/2026"
+    assert _coluna(ws, "Etapa atual (1Doc)", "31.800/2026") == "Pesquisa de Mercado"
+    obs = _coluna(ws, "Observação", "31.800/2026")
+    assert obs.startswith("Continuou em 41.000/2026 (citado neste)") and "etapa própria: Validação" in obs
+
+
+def test_verificar_continuacao_pela_citacao_do_novo(dados, cred, monkeypatch):
+    _processo(monkeypatch, "AB00000000000000AAAA", "31.800/2026", etapas=ETAPAS_ANTES, emissao_dt=ONTEM)
+    _processo(monkeypatch, "AB00000000000000DDDD", "41.000/2026", emissao_dt=HOJE_10,
+              despacho="Substitui o processo nº 31.800/2026.")
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    ws = load_workbook(vp.executar(_planilha(dados["dados"] / "a.xlsx", ["31.800/2026"]), None, cred)).active
+    assert "(cita este)" in _coluna(ws, "Observação", "31.800/2026")
+
+
+def test_verificar_abertura_que_cita_o_pai_nao_muda(dados, cred, monkeypatch):
+    """Cita a própria Fase Preparatória e uma Abertura de outra demanda: nenhuma é continuação."""
+    _processo(monkeypatch, "FF00000000000000AAAA", "28.133/2026", assunto=FP, etapas=ETAPAS_FP, emissao_dt=ONTEM)
+    _processo(monkeypatch, "FF00000000000000EEEE", "27.000/2026", assunto=FP, etapas=ETAPAS_FP, emissao_dt=ONTEM)
+    _processo(monkeypatch, "AB00000000000000AAAA", "31.800/2026", etapas=ETAPAS_ANTES, emissao_dt=ONTEM,
+              pai=("28.133/2026", "FF00000000000000AAAA"),
+              despacho="Origem: processo nº 28.133/2026. Ver o processo nº 41.000/2026.")
+    _processo(monkeypatch, "AB00000000000000DDDD", "41.000/2026", emissao_dt=HOJE_10,
+              pai=("27.000/2026", "FF00000000000000EEEE"))
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    assert vp.executar(_planilha(dados["dados"] / "a.xlsx", ["31.800/2026"]), None, cred) is None
+
+
+def test_verificar_novo_processo_que_continuou_em_outra_abertura(dados, cred, monkeypatch):
+    """A Abertura emitida da Fase Preparatória foi substituída por outra: a linha da Fase
+    Preparatória segue a última."""
+    _processo(monkeypatch, "FF00000000000000AAAA", "28.133/2026", assunto=FP, etapas=ETAPAS_FP, emissao_dt=ONTEM)
+    _processo(monkeypatch, "AB00000000000000BBBB", "39.144/2026", etapas=ETAPAS_ANTES, emissao_dt=ONTEM,
+              pai=("28.133/2026", "FF00000000000000AAAA"))
+    _processo(monkeypatch, "AB00000000000000DDDD", "41.000/2026", emissao_dt=HOJE_10,
+              despacho="Substitui o processo nº 39.144/2026.")
+    vp, _ = _preparar_verificar(dados, monkeypatch)
+    ws = load_workbook(vp.executar(_planilha(dados["dados"] / "a.xlsx", ["28.133/2026"]), None, cred)).active
+    assert _coluna(ws, "Processo filho", "28.133/2026") == "39.144/2026 → 41.000/2026"
+    assert _coluna(ws, "Etapa atual (1Doc)", "28.133/2026") == "Pesquisa de Mercado"
+    assert "41.000/2026 continua 39.144/2026 (cita este)" in _coluna(ws, "Observação", "28.133/2026")
+
+
 def test_planilha_inexistente(dados, cred):
     from ferramentas1doc import faltantes
     with pytest.raises(SystemExit, match="não encontrado"):

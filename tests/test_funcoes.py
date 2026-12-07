@@ -656,3 +656,38 @@ def test_aplicar_opcoes():
     assert vp.aplicar_opcoes([fp, ab], sem_repetir=False, sem_cancelados=True) == [
         "39.144/2026 (linha 3): cita cancelamento (D1)"]
     assert ab["omitido"] and not fp.get("omitido")
+
+
+def _abertura_no_indice(numero, pai, cancelamento=None, quadro="Abertura de Procedimento Licitatório"):
+    return {"numero": numero, "tipo_doc": "Proc. Administrativo", "pai": pai, "quadro": quadro, "tipo": "",
+            "cancelamento": cancelamento or {}}
+
+
+def test_possivel_duplicidade_outra_abertura_da_mesma_fase_preparatoria():
+    from types import SimpleNamespace
+    from ferramentas1doc import busca
+    uni = busca.Universo([_abertura_no_indice("31.800/2026", "28.133/2026"),
+                          _abertura_no_indice("41.000/2026", "28.133/2026"),
+                          _abertura_no_indice("41.500/2026", "28.133/2026", {"onde": "D1", "trecho": "cancelado"}),
+                          _abertura_no_indice("28.500/2026", "28.133/2026",
+                                              quadro="Fase Preparatória de Procedimento Licitatório"),
+                          _abertura_no_indice("42.000/2026", "27.000/2026")])
+    ctx = SimpleNamespace(uni=uni)
+    linha = {"numero": "31.800/2026", "pai": {"numero": "28.133/2026"}, "elaboracao": False,
+             "abertura": True, "novo": None, "cadeia": "", "achados": []}
+    assert vp.possivel_duplicidade(ctx, linha) == [
+        "possível duplicidade: 41.000/2026 também é Abertura de 28.133/2026"]
+    # a que é continuação desta (está na cadeia) não conta
+    assert vp.possivel_duplicidade(ctx, {**linha, "cadeia": "41.000/2026"}) == []
+
+
+def test_possivel_duplicidade_na_fase_preparatoria_com_duas_aberturas():
+    from types import SimpleNamespace
+    from ferramentas1doc import busca
+    a1 = {**_n("39.144/2026", vp.SIM), "abertura": True}
+    a2 = {**_n("39.500/2026", vp.NAO, "cita este"), "abertura": True}
+    linha = {"numero": "28.133/2026", "pai": None, "elaboracao": True, "novo": a1,
+             "cadeia": "39.144/2026", "achados": [a1, a2]}
+    assert vp.possivel_duplicidade(SimpleNamespace(uni=busca.Universo([])), linha) == [
+        "possível duplicidade: 39.500/2026 também é Abertura de 28.133/2026"]
+

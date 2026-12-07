@@ -903,6 +903,10 @@ def buscar_novos(ctx, elab, html, nivel=1):
             netos = buscar_novos(ctx, novo, pagina, nivel + 1)
             if netos:
                 novo["via"] = netos[0]
+        elif novo["abertura"]:           # Abertura que continuou em outra
+            conts = buscar_continuacao(ctx, novo, pagina, det_c, 1, {proprio_hash})
+            if conts:
+                novo["continua"] = conts[0]
         achados.append(novo)
 
     def por_hash(h):
@@ -981,19 +985,31 @@ def decisivo(a):
     return melhor
 
 
-def cadeia(a):
-    """'37.923/2026 → 39.144/2026 → 41.000/2026': de `a` até decisivo(a), descendo
-    pelos níveis (via) e depois pelas continuações (continua)."""
-    alvo, nums, atual = decisivo(a), [], a
+def _caminho(a):
+    """Os processos de `a` até decisivo(a): desce pelos níveis (via) até o que
+    continuou no decisivo e segue pelas continuações (continua)."""
+    alvo, nos, atual = decisivo(a), [], a
     while atual is not None:
-        nums.append(atual["numero"])
+        nos.append(atual)
         if _fim_continuacao(atual) is alvo:
             break
         atual = atual.get("via")
     while atual is not None and atual is not alvo and atual.get("continua"):
         atual = atual["continua"]
-        nums.append(atual["numero"])
-    return " → ".join(nums)
+        nos.append(atual)
+    return nos
+
+
+def cadeia(a):
+    """'37.923/2026 → 39.144/2026 → 41.000/2026': de `a` até decisivo(a), descendo
+    pelos níveis (via) e depois pelas continuações (continua)."""
+    return " → ".join(n["numero"] for n in _caminho(a))
+
+
+def _explica_continuacoes(nos):
+    """'41.000/2026 continua 39.144/2026 (cita este)' para cada continuação no caminho."""
+    return [f"{y['numero']} continua {x['numero']} ({y['vinculo']})"
+            for x, y in zip(nos, nos[1:]) if x.get("continua") is y]
 
 
 def chave_candidato(a):
@@ -1023,6 +1039,108 @@ def aceita_continuacao(det, outro):
     return not pai or pai in {n, busca.norm_numero(det.get("pai") or "")}
 
 
+def buscar_continuacao(ctx, a, pagina, det, nivel=1, vistos=None):
+    """Aberturas em que a Abertura `a` (dict com numero, ano, hash; `pagina` é a página
+    dela e `det` o detalhe) continuou: lista de dicts de montar_novo na ordem de
+    chave_candidato (o 1º decide). Candidatos: "É base de" e eventos da página, quem
+    tem `a` como origem no índice, os processos citados na página e quem cita `a` no
+    índice. Vale o que aceita_continuacao aceitar com vínculo: origem = `a` (origem no
+    1Doc), `a` cita (citado neste) ou cita `a` (cita este). Cada um segue pela própria
+    continuação (continua) até PROFUNDIDADE_MAX. `vistos`: hashes já abertos nesta
+    cadeia, contra voltar a um processo dela."""
+    uni = getattr(ctx, "uni", None) or busca.Universo([])
+    vistos = set() if vistos is None else vistos
+    proprio_hash = (a.get("hash") or "").upper()
+    vistos.add(proprio_hash)
+    det = dict(det or {})
+    det["numero"] = det.get("numero") or a["numero"]
+    pai = busca.norm_numero(det.get("pai") or "")
+    hashes, numeros = citacoes(pagina, a)
+    hashes = [h.upper() for h in hashes]
+    conts = []
+
+    def cita_a(det_c):
+        return any(c.get("numero") == a["numero"]
+                   or (proprio_hash and (c.get("hash") or "").upper() == proprio_hash)
+                   for c in (det_c or {}).get("citados") or [])
+
+    def avaliar_candidato(h, pag):
+        h = (h or "").upper()
+        if h in vistos:
+            return
+        vistos.add(h)
+        nome_em = ler_identificacao(pag) or ""
+        nome = ler_numero(nome_em)
+        if not nome or nome[0] == a["numero"] or not _norm(nome_em).startswith("proc administrativo"):
+            return
+        det_c = detalhe_de(pag)
+        if det_c is None:
+            return
+        det_c["numero"] = det_c.get("numero") or nome[0]
+        if not aceita_continuacao(det, det_c):
+            return
+        origem_hash, origem_num = ler_origem(pag)
+        if (proprio_hash and (origem_hash or "").upper() == proprio_hash) or origem_num == a["numero"]:
+            vinculo = "origem no 1Doc"
+        elif h in hashes or nome[0] in numeros:
+            vinculo = "citado neste"
+        elif cita_a(det_c):
+            vinculo = "cita este"
+        else:
+            return
+        novo = montar_novo(h, pag, det_c, vinculo)
+        if nivel < PROFUNDIDADE_MAX:
+            seguintes = buscar_continuacao(ctx, novo, pag, det_c, nivel + 1, vistos)
+            if seguintes:
+                novo["continua"] = seguintes[0]
+        conts.append(novo)
+
+    def por_hash(h):
+        if (h or "").upper() in vistos:
+            return
+        try:
+            avaliar_candidato(h, baixar(ctx.sessao, url_detalhe(h)))
+        except requests.RequestException:
+            pass
+
+    def por_indice(n):
+        """Pré-confere pelo detalhe guardado no índice. False: o índice não tem o número."""
+        d = uni.por_numero.get(n)
+        if d is None:
+            return False
+        if aceita_continuacao(det, d):
+            h = (d.get("hash") or hash_de(d.get("url") or "") or "").upper()
+            if h:
+                por_hash(h)
+        return True
+
+    for h, n, rotulo in ler_filhos(pagina):
+        if n and por_indice(n):
+            continue
+        if rotulo and "abertura de procedimento" not in _norm(rotulo):
+            continue                     # o link já diz que não é Abertura
+        por_hash(h)
+    for n in uni.filhos.get(a["numero"], []):                     # origem registrada = a
+        por_indice(n)
+    for h in hashes:
+        n = uni.por_hash.get(h)
+        if not (n and por_indice(n)):
+            por_hash(h)
+    for n in numeros:
+        if n == pai or any(c["numero"] == n for c in conts) or por_indice(n):
+            continue
+        nn = ler_numero(n)
+        r = abrir(ctx, {"numero": nn[0], "digitos": nn[1], "ano": nn[2]}, navegador=False)
+        if r is not None:
+            avaliar_candidato(r[0], r[1])
+    quem = {**uni.citam.get(a["numero"], {}), **uni.citam.get(proprio_hash, {})}
+    for n in quem:                                                # quem cita a
+        por_indice(n)
+
+    conts.sort(key=chave_candidato)
+    return conts
+
+
 def guardar_hashes(res, novos):
     """Hashes dos processos novos, dos níveis abaixo (via) e das continuações
     (continua), para o link da coluna Menções."""
@@ -1046,6 +1164,7 @@ def aplicar_novo_processo(ctx, res, html):
     principal = novos[0]
     alvo = decisivo(principal)
     res["novo"] = alvo
+    nos = _caminho(principal)
     cad = cadeia(principal)
     res["cadeia"] = cad
     # objeto do processo de abertura da cadeia (o decisivo, se for de
@@ -1059,9 +1178,64 @@ def aplicar_novo_processo(ctx, res, html):
         res["objeto_filho"] = ab["objeto"]
     outros = [n for n in res["novos"] if n != principal["numero"]]
     obs = f"Novo processo {cad} ({principal['vinculo']}): {alvo['obs']}"
+    obs += "".join(f"; {t}" for t in _explica_continuacoes(nos))
     if outros:
         obs += f"; também emitido(s): {', '.join(outros)}"
     res.update(veredito=alvo["veredito"], etapa=alvo["etapa"], obs=obs)
+
+
+def aplicar_continuacao(res, conts):
+    """A linha que é Abertura e continuou em outra passa a ser decidida pela continuação:
+    etapa e veredito do processo que decide, ele em Processo filho, e a Observação explica
+    (com a etapa da própria linha)."""
+    principal = conts[0]
+    alvo = decisivo(principal)
+    nos = _caminho(principal)
+    cad = cadeia(principal)
+    res.update(novo=alvo, cadeia=cad, novos=[c["numero"] for c in conts], achados=conts)
+    obs = f"Continuou em {cad} ({principal['vinculo']}): {alvo['obs']}"
+    obs += "".join(f"; {t}" for t in _explica_continuacoes(nos))
+    obs += f"; etapa própria: {res['etapa']}"
+    if res["novos"][1:]:
+        obs += f"; também: {', '.join(res['novos'][1:])}"
+    if not res.get("objeto_filho") and alvo.get("objeto"):
+        res["objeto_filho"] = alvo["objeto"]
+    res.update(veredito=alvo["veredito"], etapa=alvo["etapa"], obs=obs)
+
+
+def possivel_duplicidade(ctx, res):
+    """Outras Aberturas (não canceladas) com o mesmo processo anterior da Abertura que
+    decide a linha, fora da cadeia: 'possível duplicidade: X também é Abertura de P'.
+    O processo anterior é a origem da linha que é Abertura; na Elaboração, o processo
+    antes da 1ª Abertura da cadeia (a própria linha, se a Abertura saiu dela)."""
+    uni = getattr(ctx, "uni", None) or busca.Universo([])
+    if res.get("elaboracao"):
+        nos = _caminho(res["achados"][0]) if res.get("achados") else []
+        i = next((i for i, n in enumerate(nos) if n.get("abertura")), None)
+        if i is None:
+            return []
+        anterior = nos[i - 1]["numero"] if i else res["numero"]
+    elif res.get("abertura"):
+        anterior = (res.get("pai") or {}).get("numero")
+    else:
+        return []
+    if not anterior:
+        return []
+    fora = {res["numero"], anterior} | {x.strip() for x in (res.get("cadeia") or "").split("→")}
+    outros = []
+    for n in uni.filhos.get(anterior, []):
+        d = uni.por_numero.get(n) or {}
+        if busca.familia_det(d) == 2 and not d.get("cancelamento"):
+            outros.append(n)
+    if anterior == res["numero"]:
+        outros += [a["numero"] for a in res.get("achados") or []
+                   if a.get("abertura") and not a.get("cancelamento")]
+    vistos, textos = set(fora), []
+    for n in outros:
+        if n not in vistos:
+            vistos.add(n)
+            textos.append(f"possível duplicidade: {n} também é Abertura de {anterior}")
+    return textos
 
 
 class Ctx:
@@ -1166,7 +1340,7 @@ def hash_conhecido(ctx, numero, conhecidos=None):
 def processar(ctx, item):
     res = dict(item, hash=None, url="", veredito=INDET, etapa="", obs="", fonte="",
                elaboracao=False, novos=[], novo=None, pai=None, filhos=[], mencoes="", mencoes_url="",
-               hashes_novos={}, achados=[], cancelamento={}, duplicidade=[])
+               hashes_novos={}, achados=[], cancelamento={}, duplicidade=[], abertura=False)
     achado = abrir(ctx, item, item["link_planilha"])
     if achado is None:
         res["obs"] = "Processo não localizado no 1Doc"
@@ -1195,14 +1369,24 @@ def processar(ctx, item):
     # só era lido de filhos, e quase todas as linhas que chegam à Pesquisa de
     # Mercado são aberturas sem filho de abertura → coluna sempre vazia.
     if (not sem_etapa_corte(etapas)) or "abertura de procedimento" in _norm(etiqueta):
+        res["abertura"] = True
         res["objeto_filho"] = ler_objeto(html)
 
     if VERIFICAR_NOVO_PROCESSO and sem_etapa_corte(etapas):
         res["elaboracao"] = True
         aplicar_novo_processo(ctx, res, html)
-    elif res["filhos"] and not res.get("objeto_filho"):
-        objeto_dos_filhos(ctx, res)
+    else:
+        if not sem_etapa_corte(etapas):
+            # Abertura que continuou em outra Abertura: a continuação decide a linha
+            conts = buscar_continuacao(ctx, res, html, det)
+            if conts:
+                aplicar_continuacao(res, conts)
+                res["obs"] = aviso + res["obs"]
+                guardar_hashes(res, conts)
+        if res["filhos"] and not res.get("objeto_filho"):
+            objeto_dos_filhos(ctx, res)
     anotar_mencoes(ctx, res, busca.mencoes_da_pagina(html, item["numero"], h))
+    res["duplicidade"] = possivel_duplicidade(ctx, res)
     return res
 
 
