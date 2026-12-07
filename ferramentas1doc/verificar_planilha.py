@@ -151,15 +151,11 @@ INCLUIR_NOVO_ANTES_CORTE = True
 # Quantos níveis descer na cadeia de emissões (DFD → Elaboração → Fase
 # Preparatória → Abertura = 3).
 PROFUNDIDADE_MAX = 3
-# Índice reverso origem → processo novo, lido das caixas do setor (ver a
-# seção NOVO PROCESSO). Só é montado se a lista "É base de" da página não
-# confirmar nenhum filho. False = nunca montar.
+# Índice das caixas do setor (ver a seção NOVO PROCESSO): quem tem cada
+# processo como origem e quem cita cada processo. Montado uma vez por execução,
+# com o cache de detalhes da Busca (1doc_cache.json). False = nunca montar.
 USAR_INDICE_ORIGEM = True
-CAIXAS_INDICE = (("entrada", "Em aberto"), ("saida", "Caixa de saída"),
-                 ("arquivo", "Arquivados"), ("favoritos", "Favoritos"))
 MAX_PAGINAS_INDICE = 300      # por caixa
-# Etiquetas que entram no índice (comparação sem acento e sem caixa)
-_RE_ETIQ_INDICE = re.compile(r"abertura de procedimento|fase preparatoria")
 
 # Campo adicional com a descrição do objeto no processo de abertura
 # (id="campo_adicional_descricao_objeto", rótulo "Objeto*:")
@@ -650,8 +646,7 @@ def sem_etapa_corte(etapas):
 #     <small class="marcou_quem">emitiu o <a href="./?pg=doc/ver&hash=65ED...
 #         &origem=emissao_evento_base">Proc. Administrativo 39.144/2026</a>
 #         a partir deste documento.
-# Os candidatos vêm destas fontes e cada um é aberto e conferido pelo
-# cabeçalho de origem:
+# Os candidatos vêm destas fontes e cada um é aberto e conferido pela página dele:
 #   1. cache de execuções anteriores
 #   2. lista "É base de" e eventos "emitiu o … a partir deste documento"
 #   3. menções do 1Doc (data-mention="2", em qualquer lugar da página) e
@@ -659,19 +654,22 @@ def sem_etapa_corte(etapas):
 #   4. números NN.NNN/AAAA citados nos despachos, com contexto de processo
 #      ("processo", "abertura", "emitido", "nº"...) e sem contexto de lei,
 #      requisição, contrato etc.
-#   5. só se 2 não confirmar nenhum filho (página antiga ou sem a lista):
-#      índice reverso origem → processo novo, montado uma vez por execução:
-#      percorre as caixas do setor (Em aberto, Saída, Arquivados, Favoritos),
-#      pega só os Proc. Administrativos com etiqueta de Abertura ou de Fase
-#      Preparatória emitidos desde 1º/jan do ano mais antigo da planilha, e
-#      lê a origem de cada um. A origem não muda, então fica no cache e cada
-#      processo só é aberto na primeira execução em que aparece.
+#   5. índice das caixas do setor (montar_universo), montado uma vez por
+#      execução com o cache de detalhes da Busca (1doc_cache.json): os
+#      processos da família da licitação emitidos desde 1º/jan do ano mais
+#      antigo da planilha. Dele saem os que têm este como origem e os que
+#      citam este ("cita este": a Abertura criada à parte que só cita o
+#      número da Fase Preparatória). Só são reabertos os que se movimentaram.
 #      (O filtro pai_raiz da listagem foi testado e o servidor não o aplica.)
-# Aceite:
-#   • origem do candidato = a elaboração           → vínculo confirmado
-#   • candidato sem origem, citado em despacho, com
-#     fluxo que tem a etapa de corte (abertura)     → aceito como "citado"
-#   • origem do candidato = outro processo          → descartado
+# Aceite (a regra da aba Busca, busca.aceita_mencao, para as citações):
+#   • origem do candidato = este processo           → "origem no 1Doc"
+#   • citação num sentido ou no outro, de Proc. Administrativo sem outra
+#     origem, emitido depois deste e adiante na família da licitação
+#     (Elaboração → Fase Preparatória → Abertura)  → "citado neste" / "cita este"
+#   • os demais (outra origem, processo antigo citado como referência,
+#     pagamento ou contrato que cita o número)    → descartados
+# Ordem (chave_candidato): o não cancelado antes do cancelado, a origem antes
+# da citação e, depois, o mais adiantado. O 1º decide a linha.
 # Se o processo novo também for de elaboração (ex.: DFD → Elaboração →
 # Fase Preparatória → Abertura), a busca desce até PROFUNDIDADE_MAX níveis.
 
@@ -731,15 +729,6 @@ def ler_filhos(html):
     return [(h, n, r) for h, (n, r) in filhos.items()]
 
 
-def _tem_abertura(a):
-    """A cadeia a → via → via… chega a um processo de abertura?"""
-    while a:
-        if a.get("abertura"):
-            return True
-        a = a.get("via")
-    return False
-
-
 # Menção do 1Doc (o documento escolhido na lista ao escrever o despacho):
 #     <a class="mention label mention_2" data-mention="2" href="…&hash=5476D7…&origem=mention…">
 #       Proc. Administrativo 26.831/2026 - …</a>
@@ -789,140 +778,105 @@ def citacoes(html, proprio):
     return hashes, numeros
 
 
-_RE_TOTAL_PAG = re.compile(r"P(?:á|&aacute;|a)gina\s*(\d+)\s*/\s*(\d+)")
-
-
-def _html_listagem(texto):
-    """A listagem (link.php?chamada=caixa) vem como HTML ou embrulhada em
-    JSON; neste caso junta as strings que contêm marcação."""
-    if not texto.lstrip().startswith(("{", "[")):
-        return texto
+def detalhe_de(html):
+    """O detalhe da página no formato da Busca (busca.parse_detalhe): data de emissão,
+    origem, família da licitação, citações e cancelamento. None se a leitura falhar."""
     try:
-        dados = json.loads(texto)
-    except ValueError:
-        return texto
-    pedacos = []
-
-    def coletar(x):
-        if isinstance(x, str):
-            if "<" in x:
-                pedacos.append(x)
-        elif isinstance(x, dict):
-            for v in x.values():
-                coletar(v)
-        elif isinstance(x, list):
-            for v in x:
-                coletar(v)
-    coletar(dados)
-    return "\n".join(pedacos)
+        return busca.parse_detalhe(html, busca.agora_br())
+    except Exception:
+        return None
 
 
-def linhas_listagem(html):
-    """[(hash, número, etiqueta)] das linhas da listagem. A etiqueta é o
-    title do badge de assunto da linha ("Abertura de Procedimento
-    Licitatório", "Fase Preparatória de Procedimento Licitatório")."""
-    soup = BeautifulSoup(html, PARSER)
-    linhas = []
-    for a in soup.select("a.link_emissao_a"):
-        h = hash_de(a.get("href", ""))
-        tr = a.find_parent("tr")
-        num = ler_numero(a.get_text(" "))
-        if not h or tr is None or not num:
-            continue
-        etiqueta = ""
-        for el in tr.select("[title], [data-original-title]"):
-            t_ = el.get("title") or el.get("data-original-title") or ""
-            if _RE_ETIQ_INDICE.search(_norm(t_)):
-                etiqueta = _limpo(t_)
-                break
-        linhas.append((h, num[0], etiqueta))
-    return linhas
+def montar_novo(h, pagina, det, vinculo):
+    """O processo novo (ou a continuação) da página `pagina`, de hash `h`, achado pelo
+    `vinculo`: etapa e veredito pelo quadro, objeto se for de abertura e, do `det`,
+    cancelamento, origem e data de emissão."""
+    nome = ler_numero(ler_identificacao(pagina) or "")
+    etapas = ler_quadro(pagina)
+    etiqueta = ler_etiqueta(pagina)
+    v, etapa, obs = avaliar(etapas, etiqueta)
+    # "abertura" = fluxo com a etapa de corte ou etiqueta de Abertura de
+    # Procedimento Licitatório; é dele que sai o objeto para a planilha
+    abertura = (not sem_etapa_corte(etapas)) or "abertura de procedimento" in _norm(etiqueta)
+    det = det or {}
+    return {"numero": nome[0], "ano": nome[2], "hash": h, "url": url_detalhe(h), "veredito": v,
+            "etapa": etapa, "obs": obs, "vinculo": vinculo, "via": None, "continua": None,
+            "abertura": abertura, "objeto": ler_objeto(pagina) if abertura else "",
+            "cancelamento": det.get("cancelamento") or {}, "pai": det.get("pai") or "",
+            "emissao": det.get("emissao") or ""}
 
 
-def listar_caixa(ctx, caixa, intervalo):
-    """Todas as páginas de uma caixa, filtradas por emissão no intervalo."""
-    linhas, pagina, total = [], 1, None
-    while pagina <= min(total or MAX_PAGINAS_INDICE, MAX_PAGINAS_INDICE):
-        params = {"chamada": "caixa", "pg": "painel/listar", "caixa": caixa,
-                  "num_pagina": str(pagina), "ordenar": "1", "ordem": "desc",
-                  "modo_visualizacao": "1", "intervalo": intervalo,
-                  "emissoes_arquivado_prazos": "0", "itd": ID_DOCUMENTO}
-        html = _html_listagem(baixar(ctx.sessao, f"{URL_1DOC}/link.php", params=params,
-                                     xhr=True, referer=URL_PAINEL))
-        achadas = linhas_listagem(html)
-        if not achadas:
-            break
-        linhas += achadas
-        m = _RE_TOTAL_PAG.search(html)
-        if m:
-            total = int(m.group(2))
-        elif total is None and len(achadas) < 10:     # sem contador: página curta = última
-            break
-        pagina += 1
-    return linhas
+def _reaproveitavel(c, item):
+    """O detalhe `c` do cache da Busca vale para o item `item` da listagem? Precisa ter as
+    citações e o cancelamento lidos pela versão atual e a mesma última movimentação."""
+    return bool(c and busca.citados_atuais(c) and "cancelamento" in c and item.get("ult_mov")
+                and c.get("_ult_mov_lista") == item.get("ult_mov"))
 
 
-def montar_indice(ctx):
-    """origem (hash e número) → [hashes dos processos emitidos a partir dela].
-    Montado uma vez; as outras threads esperam e reaproveitam."""
-    with ctx.lock_indice:
-        if ctx.indice is not None:
-            return ctx.indice
-        intervalo = f"01/01/{ctx.ano_min} - {datetime.now():%d/%m/%Y}"
-        print(f"\n  … montando o índice de origem (caixas do setor, emissões de {intervalo})")
-        candidatos, falhas = {}, []
-        for caixa, rotulo in CAIXAS_INDICE:
-            try:
-                for h, _num, etiqueta in listar_caixa(ctx, caixa, intervalo):
-                    if etiqueta:
-                        candidatos[h] = etiqueta
-            except requests.RequestException as e:
-                falhas.append(f"{rotulo} ({str(e)[:40]})")
-
-        faltam = [h for h in candidatos if f"origem:{h}" not in ctx.cache]
-
-        def ler(h):
-            try:
-                o_hash, o_num = ler_origem(baixar(ctx.sessao, url_detalhe(h)))
-            except requests.RequestException:
-                return
-            with ctx.lock_cache:
-                ctx.cache[f"origem:{h}"] = [o_hash or "", o_num or ""]
-
-        with ThreadPoolExecutor(max_workers=WORKERS) as ex:
-            list(ex.map(ler, faltam))
-
-        indice = {}
-        for h in candidatos:
-            o_hash, o_num = ctx.cache.get(f"origem:{h}", ["", ""])
-            for chave in {o_hash, o_num} - {""}:
-                indice.setdefault(chave, []).append(h)
-        ctx.indice = indice
-        ctx.indice_info = {"candidatos": len(candidatos), "lidos": len(faltam),
-                           "com_origem": sum(1 for h in candidatos
-                                             if ctx.cache.get(f"origem:{h}", [""])[0]),
-                           "falhas": falhas}
-        info = ctx.indice_info
-        print(f"  ✓ índice: {info['candidatos']} processo(s) de abertura/fase preparatória nas caixas, "
-              f"{info['lidos']} lido(s) agora, {info['com_origem']} com origem registrada"
-              + (f"; ⚠ falha em {', '.join(falhas)}" if falhas else "") + "\n")
-        return indice
+def montar_universo(ctx, cred):
+    """Índice das caixas do setor (Em aberto, Saída, Arquivados, Favoritos): os processos
+    da família da licitação emitidos desde 1º/jan do ano mais antigo da planilha, lidos
+    como a Busca lê e guardados no cache dela (1doc_cache.json). Só são abertos os que
+    faltam no cache ou se movimentaram. Devolve o busca.Universo com eles e com tudo o
+    que já está no cache: quem tem cada processo como origem e quem cita cada um.
+    Falha de rede no meio: segue com o que já estava guardado, com aviso."""
+    if not USAR_INDICE_ORIGEM:
+        return busca.Universo([])
+    arq = caminhos.arquivo_dados("1doc_cache.json")
+    cache = busca.carregar_cache(arq)
+    desde = datetime(ctx.ano_min, 1, 1)
+    print(f"\n  … índice das caixas do setor (processos da licitação emitidos desde {desde:%d/%m/%Y})")
+    cli = busca.Cliente1Doc(busca.Sessao1Doc(sessao_1doc.BASE, cred.cookies, cred.ua, PAUSA_REQ))
+    try:
+        lista, _, avisos = busca.listar(cli, list(busca.CAIXAS), {ID_DOCUMENTO}, desde, None,
+                                        MAX_PAGINAS_INDICE)
+        da_familia = {k: it for k, it in lista.items() if busca.familia(it.get("tipo", "")) is not None}
+        pedidos = [(it["numero"], ID_DOCUMENTO, it) for k, it in da_familia.items()
+                   if not _reaproveitavel(cache["det"].get(k), it)]
+        abertos, falhas = {}, []
+        try:
+            if pedidos:
+                falhas = busca.detalhar(cli, pedidos, busca.agora_br(), WORKERS, abertos)
+        finally:
+            cache["det"].update(abertos)
+            busca.salvar_cache(arq, cache)
+        print(f"  ✓ índice: {len(da_familia)} processo(s) da licitação nas caixas, "
+              f"{len(abertos)} aberto(s) agora"
+              + (f"; ⚠ {len(falhas)} não abriram" if falhas else "")
+              + "".join(f"\n  ⚠ {a}" for a in avisos) + "\n")
+    except busca.SessaoExpirada:
+        raise SessaoExpirada("a listagem das caixas devolveu a tela de login") from None
+    except requests.RequestException as e:
+        print(f"  ⚠ índice das caixas incompleto ({str(e)[:60]}); segue com o que já estava guardado\n")
+    return busca.Universo(cache["det"].values())
 
 
 _ORDEM = {SIM: 0, INDET: 1, NAO: 2}
 
 
 def buscar_novos(ctx, elab, html, nivel=1):
-    """Processos novos emitidos a partir de `elab` (dict com numero, ano,
-    hash). Lista de dicts: numero, hash, url, veredito, etapa, obs, vinculo."""
+    """Processos novos emitidos a partir de `elab` (dict com numero, ano, hash): lista de
+    dicts de montar_novo, na ordem de chave_candidato (o 1º decide a linha)."""
     achados, vistos = [], {elab["hash"]}
     chave_cache = f"novo:{elab['numero']}"
     hashes, numeros = citacoes(html, elab)
+    uni = getattr(ctx, "uni", None)
+    proprio_hash = (elab.get("hash") or "").upper()
+    det_elab = dict(detalhe_de(html) or {})
+    det_elab["numero"] = det_elab.get("numero") or elab["numero"]
 
-    def avaliar_candidato(h, pagina, citado):
-        """`citado=None`: candidato guardado no cache. Vale como citado só se
-        ainda for citado na página, para não repetir um vínculo achado por uma
-        leitura que já foi corrigida (ex.: menção a uma pessoa)."""
+    def cita_elab(det_c):
+        """A página do candidato cita `elab` (pelo número ou pelo hash)?"""
+        return any(c.get("numero") == elab["numero"]
+                   or (proprio_hash and (c.get("hash") or "").upper() == proprio_hash)
+                   for c in (det_c or {}).get("citados") or [])
+
+    def avaliar_candidato(h, pagina):
+        """Vínculo do candidato, pela página dele: origem no cabeçalho = elab; senão, uma
+        citação num sentido ou no outro que busca.aceita_mencao aceite (Proc.
+        Administrativo sem outra origem, emitido depois e adiante na família da
+        licitação). O candidato do cache também passa por aqui: só volta se o vínculo
+        ainda existir."""
         if h in vistos:
             return
         vistos.add(h)
@@ -932,86 +886,75 @@ def buscar_novos(ctx, elab, html, nivel=1):
             return
         if not _norm(nome_em).startswith("proc administrativo"):
             return                       # memorando, parecer, ofício… emitido do processo
-        if citado is None:
-            citado = h in hashes or nome[0] in numeros
+        det_c = detalhe_de(pagina)
         origem_hash, origem_num = ler_origem(pagina)
-        if origem_hash == elab["hash"] or origem_num == elab["numero"]:
+        if origem_hash == proprio_hash or origem_num == elab["numero"]:
             vinculo = "origem no 1Doc"
-        elif origem_hash is None and citado:
-            vinculo = "citado em despacho"
+        elif det_c is None or not busca.aceita_mencao(det_elab, det_c):
+            return
+        elif h in hashes or nome[0] in numeros:
+            vinculo = "citado neste"
+        elif cita_elab(det_c):
+            vinculo = "cita este"
         else:
             return
-        etapas = ler_quadro(pagina)
-        if vinculo == "citado em despacho" and sem_etapa_corte(etapas):
-            return                       # citação fraca só vale para processo de abertura
-        etiqueta = ler_etiqueta(pagina)
-        v, etapa, obs = avaliar(etapas, etiqueta)
-        # "abertura" = fluxo com a etapa de corte ou etiqueta de Abertura de
-        # Procedimento Licitatório; é dele que sai o objeto para a planilha
-        abertura = (not sem_etapa_corte(etapas)) or "abertura de procedimento" in _norm(etiqueta)
-        novo = {"numero": nome[0], "ano": nome[2], "hash": h, "url": url_detalhe(h), "veredito": v,
-                "etapa": etapa, "obs": obs, "vinculo": vinculo, "via": None,
-                "abertura": abertura, "objeto": ler_objeto(pagina) if abertura else ""}
-        if sem_etapa_corte(etapas) and nivel < PROFUNDIDADE_MAX:   # desce a cadeia
+        novo = montar_novo(h, pagina, det_c, vinculo)
+        if sem_etapa_corte(ler_quadro(pagina)) and nivel < PROFUNDIDADE_MAX:   # desce a cadeia
             netos = buscar_novos(ctx, novo, pagina, nivel + 1)
             if netos:
                 novo["via"] = netos[0]
         achados.append(novo)
 
-    def por_hash(h, citado):
+    def por_hash(h):
         if h in vistos:
             return
         try:
-            avaliar_candidato(h, baixar(ctx.sessao, url_detalhe(h)), citado)
+            avaliar_candidato(h, baixar(ctx.sessao, url_detalhe(h)))
         except requests.RequestException:
             pass
 
-    def por_numero(numero, citado):
+    def por_numero(numero):
         n = ler_numero(numero)
-        item = {"numero": n[0], "digitos": n[1], "ano": n[2]}
-        r = abrir(ctx, item)
+        r = abrir(ctx, {"numero": n[0], "digitos": n[1], "ano": n[2]})
         if r is not None:
-            avaliar_candidato(r[0], r[1], citado)
+            avaliar_candidato(r[0], r[1])
+
+    def por_indice(n):
+        """Candidato do índice das caixas: pré-conferido pelo detalhe guardado, para não
+        baixar quem não pode ser o novo processo."""
+        d = uni.por_numero.get(n)
+        if d is None or any(a["numero"] == n for a in achados):
+            return
+        if busca.norm_numero(d.get("pai") or "") != elab["numero"] and not busca.aceita_mencao(det_elab, d):
+            return
+        h = (d.get("hash") or hash_de(d.get("url") or "") or "").upper()
+        if h:
+            por_hash(h)
 
     for numero in ctx.cache.get(chave_cache, []):
-        por_numero(numero, citado=None)
+        por_numero(numero)
     # "É base de" / "emitiu o … a partir deste documento": a própria página
     # lista os filhos; cada um ainda é conferido pelo cabeçalho de origem.
     for h, _num, _rot in ler_filhos(html):
-        por_hash(h, citado=False)
-    # O índice das caixas só é dispensado se a lista levou, com origem
-    # conferida, a um processo de abertura. Um filho confirmado que não é
-    # abertura (ou cadeia que não chega a uma) não basta: a abertura pode ter
-    # sido emitida de outro jeito e só o índice a acha.
-    confirmado = any(a["vinculo"] == "origem no 1Doc" and _tem_abertura(a) for a in achados)
+        por_hash(h)
     for h in hashes:
-        por_hash(h, citado=True)
+        por_hash(h)
     for numero in numeros:
         if not any(a["numero"] == numero for a in achados):
-            por_numero(numero, citado=True)
-    if USAR_INDICE_ORIGEM and not confirmado:
-        indice = montar_indice(ctx)
-        for h in indice.get(elab["hash"], []) + indice.get(elab["numero"], []):
-            por_hash(h, citado=False)
+            por_numero(numero)
+    if uni is not None:
+        for n in uni.filhos.get(elab["numero"], []):               # origem registrada = elab
+            por_indice(n)
+        quem = {**uni.citam.get(elab["numero"], {}), **uni.citam.get(proprio_hash, {})}
+        for n in quem:                                            # quem cita elab
+            por_indice(n)
 
     if achados:
         with ctx.lock_cache:
             ctx.cache[chave_cache] = sorted({a["numero"] for a in achados})
 
-    achados.sort(key=lambda a: (_ORDEM[efetivo(a)["veredito"]], a["vinculo"] != "origem no 1Doc"))
+    achados.sort(key=chave_candidato)
     return achados
-
-
-def efetivo(a):
-    """O descendente que decide pela cadeia a → via → via…: o mais
-    adiantado (Sim antes de Indeterminado antes de Não); empate fica com o
-    mais próximo."""
-    melhor, atual = a, a.get("via")
-    while atual:
-        if _ORDEM[atual["veredito"]] < _ORDEM[melhor["veredito"]]:
-            melhor = atual
-        atual = atual.get("via")
-    return melhor
 
 
 def _fim_continuacao(n):
@@ -1027,7 +970,8 @@ def _fim_continuacao(n):
 def decisivo(a):
     """O processo que decide a linha pela cadeia a → via → via…: cada nível vale
     pelo processo em que ele continuou (continua → continua…), e entre os níveis
-    fica o mais adiantado, como em efetivo (empate: o mais próximo)."""
+    fica o mais adiantado (Sim antes de Indeterminado antes de Não; empate: o
+    mais próximo)."""
     melhor, atual = _fim_continuacao(a), a.get("via")
     while atual:
         fim = _fim_continuacao(atual)
@@ -1079,14 +1023,23 @@ def aceita_continuacao(det, outro):
     return not pai or pai in {n, busca.norm_numero(det.get("pai") or "")}
 
 
+def guardar_hashes(res, novos):
+    """Hashes dos processos novos, dos níveis abaixo (via) e das continuações
+    (continua), para o link da coluna Menções."""
+    pilha = list(novos)
+    while pilha:
+        n = pilha.pop()
+        if n and n["numero"] not in res["hashes_novos"]:
+            res["hashes_novos"][n["numero"]] = n["hash"]
+            pilha += [n.get("via"), n.get("continua")]
+
+
 def aplicar_novo_processo(ctx, res, html):
     """Transfere para a linha da elaboração o veredito do processo novo."""
     novos = buscar_novos(ctx, res, html)
     res["novos"] = [n["numero"] for n in novos]
-    for n in novos:                     # hashes para o link da coluna Menções
-        while n:
-            res["hashes_novos"][n["numero"]] = n["hash"]
-            n = n.get("via")
+    res["achados"] = novos
+    guardar_hashes(res, novos)
     if not novos:
         res["obs"] += " — nenhum novo processo emitido encontrado"
         return
@@ -1116,14 +1069,14 @@ class Ctx:
     def __init__(self, sessao, cache, driver, ano_min=None):
         self.sessao, self.cache, self.driver = sessao, cache, driver
         self.lock_cache, self.lock_driver = threading.Lock(), threading.Lock()
-        self.lock_indice = threading.Lock()
         self.ano_min = ano_min or datetime.now().year
-        self.indice, self.indice_info = None, {}
+        self.uni = busca.Universo([])      # índice das caixas (montar_universo)
 
 
-def abrir(ctx, item, link=None):
+def abrir(ctx, item, link=None, navegador=True):
     """Localiza e baixa o detalhe do processo `item` (dict com numero,
-    digitos, ano). Devolve (hash, html, fonte, aviso) ou None."""
+    digitos, ano). Devolve (hash, html, fonte, aviso) ou None.
+    `navegador=False`: sem o Localizar no navegador invisível (último recurso)."""
     chave = item["numero"]
     tentativas = []
     if chave in ctx.cache:
@@ -1131,7 +1084,8 @@ def abrir(ctx, item, link=None):
     if link and hash_de(link):
         tentativas.append(("link", [hash_de(link)]))
     tentativas.append(("localizar (HTTP)", None))
-    tentativas.append(("localizar (navegador)", None))
+    if navegador:
+        tentativas.append(("localizar (navegador)", None))
 
     for fonte, hashes in tentativas:
         if hashes is None:
@@ -1212,13 +1166,15 @@ def hash_conhecido(ctx, numero, conhecidos=None):
 def processar(ctx, item):
     res = dict(item, hash=None, url="", veredito=INDET, etapa="", obs="", fonte="",
                elaboracao=False, novos=[], novo=None, pai=None, filhos=[], mencoes="", mencoes_url="",
-               hashes_novos={})
+               hashes_novos={}, achados=[], cancelamento={}, duplicidade=[])
     achado = abrir(ctx, item, item["link_planilha"])
     if achado is None:
         res["obs"] = "Processo não localizado no 1Doc"
         return res
     h, html, fonte, aviso = achado
     res.update(hash=h, url=url_detalhe(h), fonte=fonte)
+    det = detalhe_de(html)
+    res["cancelamento"] = (det or {}).get("cancelamento") or {}
 
     # Vínculos para o controle da movimentação: de onde o processo veio
     # (cabeçalho de origem) e o que foi emitido a partir dele ("É base de").
@@ -1681,6 +1637,7 @@ def executar(caminho, aba, cred, pasta_saida=None, abrir=None, pasta_html=None):
         baixar(sessao, URL_PAINEL)        # fixa o contexto do setor e testa os cookies
         print("✓ Sessão HTTP válida")
         ctx = Ctx(sessao, cache, driver, ano_min=min(int(it["ano"]) for it in itens))
+        ctx.uni = montar_universo(ctx, cred)
         print()
 
         lista = list(unicos.values())
@@ -1689,7 +1646,7 @@ def executar(caminho, aba, cred, pasta_saida=None, abrir=None, pasta_html=None):
             for i, f in enumerate(futuros, 1):
                 try:
                     r = f.result()
-                except SessaoExpirada:
+                except (SessaoExpirada, busca.SessaoExpirada):
                     # sem isto o 'with' esperaria cada processo restante
                     # bater na tela de login antes de sair
                     ex.shutdown(wait=True, cancel_futures=True)
@@ -1700,7 +1657,7 @@ def executar(caminho, aba, cred, pasta_saida=None, abrir=None, pasta_html=None):
                     icone += "↳"
                 print(f"  [{i:>3}/{len(lista)}] {icone:<2} {r['numero']:<12} "
                       f"{r['veredito']:<13} {(r['etapa'] or '-')[:30]:<30} {r['obs'][:70]}")
-    except SessaoExpirada as e:
+    except (SessaoExpirada, busca.SessaoExpirada) as e:
         sessao_1doc.esquecer()
         print(f"\n✗ Sessão recusada: {e}. Execute de novo: o navegador vai abrir para o login.")
     finally:

@@ -476,7 +476,7 @@ def test_processo_novo_do_cache_precisa_continuar_citado(modulo, monkeypatch):
                                                      "numero": "39.144/2026"})
     pagina_novo = fake1doc.detalhe(h_novo)   # Abertura sem origem: só vale citada
     monkeypatch.setattr(modulo, "USAR_INDICE_ORIGEM", False)
-    monkeypatch.setattr(modulo, "abrir", lambda ctx, item, link=None: (
+    monkeypatch.setattr(modulo, "abrir", lambda ctx, item, link=None, **kw: (
         (h_novo, pagina_novo, "cache", "") if item["numero"] == "39.144/2026" else None))
     monkeypatch.setattr(modulo, "baixar", lambda sessao, url, **kw: pagina_novo if h_novo in url else "")
     elab = {"numero": "31.000/2026", "ano": "2026", "hash": "ELAB0000ELAB0000ELAB"}
@@ -489,9 +489,10 @@ def test_processo_novo_do_cache_precisa_continuar_citado(modulo, monkeypatch):
         return [(n["numero"], n["vinculo"]) for n in modulo.buscar_novos(ctx, elab, html)]
 
     assert novos(f"Prezada {MENCAO_A_PESSOA}, segue.") == []
-    assert novos("A demanda segue no processo nº 39.144/2026.") == [("39.144/2026", "citado em despacho")]
+    rotulo = "citado em despacho" if modulo is faltantes else "citado neste"
+    assert novos("A demanda segue no processo nº 39.144/2026.") == [("39.144/2026", rotulo)]
     assert novos(f'Segue <a class="mention label mention_2" data-mention="2" href="./?pg=doc/ver&amp;hash={h_novo}">'
-                 'Proc. Administrativo 39.144/2026 - Abertura</a>.') == [("39.144/2026", "citado em despacho")]
+                 'Proc. Administrativo 39.144/2026 - Abertura</a>.') == [("39.144/2026", rotulo)]
 
 
 def test_terminal_reescreve_linha_com_retorno_de_carro():
