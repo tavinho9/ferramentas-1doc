@@ -21,7 +21,9 @@ tests/                         pytest (inclui um 1Doc de mentira em fake1doc.py)
 ```
 
 Sessão, caches (`hash_cache_1doc.json`, `1doc_cache.json`), configurações e
-logs ficam em `%LOCALAPPDATA%\Ferramentas1Doc`.
+logs ficam em `%LOCALAPPDATA%\Ferramentas1Doc`. O `1doc_cache.json` é da
+Busca e também é usado pela Verificar planilha, que monta com ele o índice
+das caixas (só grava os detalhes em `det`).
 
 ## Rodar sem instalar
 

@@ -230,8 +230,34 @@ Em **Planilha**, escolha a sua planilha de acompanhamento (e, em **Aba**, a
 aba dela que tem os processos) e clique em **Executar**. O
 resultado traz só os processos que já chegaram à Pesquisa de Mercado (ou a
 uma etapa posterior), com as colunas *Etapa atual*, *Processo pai*,
-*Processo filho*, *Objeto (abertura)* e *Observação*. Processos ainda em
-elaboração são avaliados pelo novo processo emitido a partir deles.
+*Processo filho*, *Menções*, *Objeto (abertura)*, *Cancelamento citado
+(conferir)*, *Repetição (conferir)* e *Observação*.
+
+- **Elaboração e Fase Preparatória** são avaliadas pelo novo processo
+  emitido a partir delas. Ele é achado pela origem registrada no 1Doc ou por
+  uma citação, num sentido ou no outro: este processo cita o novo (*citado
+  neste*) ou o novo cita este (*cita este*). A citação só vale para um
+  processo emitido depois e mais adiante na licitação (a mesma regra da
+  aba Busca). A *Observação* diz qual foi o vínculo.
+- **Abertura que continuou em outra Abertura** (por exemplo, a que foi
+  substituída por outra que cita o número dela): a linha passa a seguir a
+  Abertura nova. Ela aparece em *Processo filho*, a etapa dela decide, e a
+  *Observação* diz "Continuou em …" com a etapa da própria linha.
+- **Cancelamento citado (conferir)**: o último despacho cita cancelamento,
+  na própria linha ou no processo que decide a linha.
+- **Repetição (conferir)**: a mesma demanda aparece mais de uma vez na
+  planilha (o mesmo número, ou o processo e o seguinte dele), ou outra
+  Abertura com a mesma Fase Preparatória pode ser duplicidade. Os números
+  de linha são os da planilha gerada.
+
+Por padrão nenhuma linha que chegou é tirada. Duas caixas, desmarcadas,
+tiram linhas: **Não repetir a mesma demanda** (tira a linha cujo processo
+seguinte também está na planilha e as repetições do mesmo número; fica a
+1ª) e **Tirar os que citam cancelamento no último despacho**. As linhas
+tiradas aparecem nas *Mensagens*, com o motivo.
+
+Para achar o processo novo e a continuação, a aba lê as caixas do setor
+como a aba Busca e usa o mesmo cache: a primeira execução demora mais.
 
 ### Coluna Menções
 

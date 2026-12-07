@@ -454,12 +454,21 @@ class AbaVerificar(_AbaPlanilha):
     def __init__(self, pai):
         super().__init__(pai, "Confere, para cada processo da planilha, se ele já chegou à Pesquisa de "
                               "Mercado (ou a etapa posterior). Processos em elaboração são avaliados pelo "
-                              "processo novo emitido a partir deles. Gera <planilha>_verificada_….xlsx só "
-                              "com os que chegaram, mais as colunas Etapa atual, Processo pai, Processo "
-                              "filho, Objeto (abertura) e Observação.")
+                              "processo novo emitido a partir deles; a Abertura que continuou em outra, "
+                              "pela continuação. Gera <planilha>_verificada_….xlsx só com os que chegaram, "
+                              "mais as colunas Etapa atual, Processo pai, Processo filho, Menções, Objeto "
+                              "(abertura), Cancelamento citado (conferir), Repetição (conferir) e "
+                              "Observação. Sem as opções abaixo, nenhuma linha que chegou é tirada.")
+        self.sem_repetir = tk.BooleanVar(value=False)
+        self.sem_cancelados = tk.BooleanVar(value=False)
         self.html = tk.BooleanVar()
+        ttk.Checkbutton(self.extra, text="Não repetir a mesma demanda (tira a linha cujo processo seguinte "
+                                         "também está na planilha e os números repetidos)",
+                        variable=self.sem_repetir).pack(anchor="w")
+        ttk.Checkbutton(self.extra, text="Tirar os que citam cancelamento no último despacho",
+                        variable=self.sem_cancelados).pack(anchor="w")
         ttk.Checkbutton(self.extra, text="Salvar as páginas de processo baixadas (diagnóstico)",
-                        variable=self.html).pack(side="left")
+                        variable=self.html).pack(anchor="w")
 
     def tarefa(self):
         from .. import verificar_planilha
@@ -467,8 +476,11 @@ class AbaVerificar(_AbaPlanilha):
         pasta_html = None
         if self.html.get():
             pasta_html = os.path.join(config.pasta_saida(), f"html 1Doc {datetime.now():%Y-%m-%d_%H%M}")
+        sem_repetir, sem_cancelados = self.sem_repetir.get(), self.sem_cancelados.get()
         return ("Verificar planilha",
-                lambda cred: verificar_planilha.executar(caminho, aba, cred, pasta_html=pasta_html), True)
+                lambda cred: verificar_planilha.executar(caminho, aba, cred, pasta_html=pasta_html,
+                                                         sem_repetir=sem_repetir,
+                                                         sem_cancelados=sem_cancelados), True)
 
 
 ABAS = (AbaProcessosDoDia, AbaBusca, AbaFaltantes, AbaVerificar)
