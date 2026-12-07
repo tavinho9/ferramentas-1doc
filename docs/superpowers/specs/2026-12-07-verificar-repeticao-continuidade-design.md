@@ -68,7 +68,8 @@ para conferência.
   Caixa **Tirar os que citam cancelamento no último despacho**: tira a linha
   quando o processo que a decide cita cancelamento. CLI `--sem-cancelados`.
 - **Repetição (a):** coluna *Repetição (conferir)*: "mesmo número na linha
-  N", "processo seguinte X na linha N", "processo de origem X na linha N",
+  N", "processo seguinte X na linha N", "processo anterior X na linha N"
+  (origem ou Abertura que continuou nesta),
   "possível duplicidade: …". Caixa **Não repetir a mesma demanda**: tira a
   linha cujo processo seguinte (não cancelado) também está na planilha e as
   repetições do mesmo número (fica a 1ª). Os omitidos saem no resumo. CLI
